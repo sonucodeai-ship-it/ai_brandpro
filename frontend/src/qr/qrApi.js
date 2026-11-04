@@ -32,6 +32,11 @@ export const qrApi = {
   update: (id, payload) => request(`/api/qr-codes/${id}`, { method: "PATCH", body: JSON.stringify(payload) }),
   setStatus: (id, is_active) => request(`/api/qr-codes/${id}/status`, { method: "PATCH", body: JSON.stringify({ is_active }) }),
   remove: (id) => request(`/api/qr-codes/${id}`, { method: "DELETE" }),
+  getAnimatedDesign: (id) => request(`/api/qr-codes/${id}/animated-design`),
+  generateAnimatedDesign: (id, orientation = "landscape") => request(`/api/qr-codes/${id}/animated-design`, {
+    method: "POST",
+    body: JSON.stringify({ orientation }),
+  }),
   resolvePublic: (token) => request(`/api/public/qr/${encodeURIComponent(token)}`, { headers: {} }),
   track: (token, event_type, session_id) => request(`/api/public/qr/${encodeURIComponent(token)}/events`, {
     method: "POST", body: JSON.stringify({ event_type, session_id }), headers: {},

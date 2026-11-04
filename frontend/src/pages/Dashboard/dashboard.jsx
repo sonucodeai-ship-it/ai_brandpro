@@ -9,6 +9,8 @@ function Dashboard({ navigateToCustomerDashboard }) {
   const { dashboardId } = useParams();
 
   const [dashboards, setDashboards] = useState([]);
+  const [dashboardTotal, setDashboardTotal] = useState(0);
+  const [loadingMoreDashboards, setLoadingMoreDashboards] = useState(false);
   const [selectedDashboard, setSelectedDashboard] = useState(null);
   const [questions, setQuestions] = useState([]);
   const [selectedOptions, setSelectedOptions] = useState({});
@@ -24,7 +26,9 @@ function Dashboard({ navigateToCustomerDashboard }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyDashboard, setHistoryDashboard] = useState(null);
   const [reviewHistory, setReviewHistory] = useState([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const [historyError, setHistoryError] = useState("");
 
   const getToken = () => localStorage.getItem("access_token");
@@ -59,9 +63,11 @@ function Dashboard({ navigateToCustomerDashboard }) {
     return response;
   };
 
-  const loadDashboards = async () => {
+  // Load a compact database page. "append" is used by View More.
+  const loadDashboards = async ({ append = false } = {}) => {
+    const offset = append ? dashboards.length : 0;
     const response = await apiFetch(
-      `${API_BASE_URL}/api/dashboard`
+      `${API_BASE_URL}/api/dashboard?offset=${offset}`
     );
 
     const data = await response.json();
@@ -72,8 +78,29 @@ function Dashboard({ navigateToCustomerDashboard }) {
       );
     }
 
-    setDashboards(data.dashboards || []);
+    const page = Array.isArray(data.dashboards) ? data.dashboards : [];
+
+    setDashboards((current) => {
+      if (!append) return page;
+      const knownIds = new Set(current.map((item) => String(item.dashboard_id)));
+      return [...current, ...page.filter((item) => !knownIds.has(String(item.dashboard_id)))];
+    });
+    setDashboardTotal(Number(data.total ?? data.total_count ?? page.length));
     setBusiness(data.business || null);
+  };
+
+  const loadMoreDashboards = async () => {
+    if (loadingMoreDashboards || dashboards.length >= dashboardTotal) return;
+
+    setLoadingMoreDashboards(true);
+    setError("");
+    try {
+      await loadDashboards({ append: true });
+    } catch (err) {
+      setError(err.message || "Unable to load more dashboards.");
+    } finally {
+      setLoadingMoreDashboards(false);
+    }
   };
 
   const loadDashboard = async (id) => {
@@ -302,10 +329,11 @@ function Dashboard({ navigateToCustomerDashboard }) {
     setHistoryLoading(true);
     setHistoryError("");
     setReviewHistory([]);
+    setHistoryTotal(0);
 
     try {
       const response = await apiFetch(
-        `${API_BASE_URL}/api/dashboard/${dashboard.dashboard_id}/history`
+        `${API_BASE_URL}/api/dashboard/${dashboard.dashboard_id}/history?offset=0`
       );
 
       const data = await response.json();
@@ -317,6 +345,7 @@ function Dashboard({ navigateToCustomerDashboard }) {
       }
 
       setReviewHistory(data.reviews || []);
+      setHistoryTotal(Number(data.total ?? data.total_count ?? (data.reviews || []).length));
     } catch (err) {
       console.error("Review history loading failed:", err);
       setHistoryError(
@@ -324,6 +353,45 @@ function Dashboard({ navigateToCustomerDashboard }) {
       );
     } finally {
       setHistoryLoading(false);
+    }
+  };
+
+  const loadMoreReviewHistory = async () => {
+    if (
+      !historyDashboard ||
+      historyLoadingMore ||
+      reviewHistory.length >= historyTotal
+    ) {
+      return;
+    }
+
+    setHistoryLoadingMore(true);
+    setHistoryError("");
+
+    try {
+      const offset = reviewHistory.length;
+      const response = await apiFetch(
+        `${API_BASE_URL}/api/dashboard/${historyDashboard.dashboard_id}/history?offset=${offset}`
+      );
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || "Unable to load more reviews.");
+      }
+
+      const nextReviews = Array.isArray(data.reviews) ? data.reviews : [];
+      setReviewHistory((current) => {
+        const existingIds = new Set(current.map((review) => String(review.review_id)));
+        return [
+          ...current,
+          ...nextReviews.filter((review) => !existingIds.has(String(review.review_id))),
+        ];
+      });
+      setHistoryTotal(Number(data.total ?? data.total_count ?? historyTotal));
+    } catch (err) {
+      setHistoryError(err.message || "Unable to load more reviews.");
+    } finally {
+      setHistoryLoadingMore(false);
     }
   };
 
@@ -572,8 +640,8 @@ function Dashboard({ navigateToCustomerDashboard }) {
                   YOUR WORKSPACES
                 </span>
                 <h2>
-                  {dashboards.length}{" "}
-                  {dashboards.length === 1
+                  {dashboardTotal}{" "}
+                  {dashboardTotal === 1
                     ? "dashboard"
                     : "dashboards"}
                 </h2>
@@ -700,6 +768,23 @@ function Dashboard({ navigateToCustomerDashboard }) {
                 ))}
               </div>
             )}
+
+            {dashboards.length < dashboardTotal && (
+              <div className="dashboard-view-more-wrap">
+                <button
+                  type="button"
+                  className="dashboard-view-more"
+                  onClick={loadMoreDashboards}
+                  disabled={loadingMoreDashboards || working}
+                >
+                  {loadingMoreDashboards ? "Loading..." : "View more dashboards"}
+                  {!loadingMoreDashboards && <span aria-hidden="true">↓</span>}
+                </button>
+                <p>
+                  Showing {dashboards.length} of {dashboardTotal} dashboards
+                </p>
+              </div>
+            )}
           </section>
         </div>
 
@@ -728,7 +813,7 @@ function Dashboard({ navigateToCustomerDashboard }) {
                     {historyDashboard?.dashboard_name || "Review history"}
                   </h2>
                   <p>
-                    Every review generated from this dashboard.
+                    Your most recently generated reviews.
                   </p>
                 </div>
 
@@ -823,17 +908,33 @@ function Dashboard({ navigateToCustomerDashboard }) {
                     ))}
                   </div>
                 )}
+
+                {!historyLoading && !historyError && reviewHistory.length > 0 && (
+                  <>
+                    <footer className="dashboard-history-footer">
+                      <span>
+                        Showing {reviewHistory.length} of {historyTotal} reviews
+                      </span>
+                      <span>Newest first</span>
+                    </footer>
+
+                    {reviewHistory.length < historyTotal && (
+                      <div className="dashboard-history-view-more-wrap">
+                        <button
+                          type="button"
+                          className="dashboard-history-view-more"
+                          onClick={loadMoreReviewHistory}
+                          disabled={historyLoadingMore}
+                        >
+                          {historyLoadingMore ? "Loading reviews..." : "View more reviews"}
+                          {!historyLoadingMore && <span aria-hidden="true">↓</span>}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
-              {!historyLoading && !historyError && reviewHistory.length > 0 && (
-                <footer className="dashboard-history-footer">
-                  <span>
-                    {reviewHistory.length}{" "}
-                    {reviewHistory.length === 1 ? "review" : "reviews"}
-                  </span>
-                  <span>Newest first</span>
-                </footer>
-              )}
             </section>
           </div>
         )}

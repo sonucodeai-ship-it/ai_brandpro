@@ -1605,3 +1605,464 @@
     transition: none !important;
   }
 }
+
+
+/* =========================================================
+   DATABASE PAGINATION: DASHBOARD VIEW MORE
+   ========================================================= */
+
+.dashboard-view-more-wrap {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  margin: 18px 0 4px;
+}
+
+.dashboard-view-more {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 18px;
+  border: 1px solid #cfe0dc;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #216d61;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.dashboard-view-more:hover {
+  background: #f1faf7;
+  border-color: #bcded6;
+}
+
+.dashboard-view-more:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.dashboard-view-more-wrap p {
+  margin: 0;
+  color: #83918e;
+  font-size: 11px;
+}
+
+/* On phones, fit the first four dashboard cards in a compact 2x2 grid. */
+@media (max-width: 699px) {
+  .dashboard-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .dashboard-card-main {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: start;
+    padding: 12px;
+  }
+
+  .dashboard-card-icon {
+    display: none;
+  }
+
+  .dashboard-card-copy h3 {
+    font-size: 14px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+  }
+
+  .dashboard-card-copy p {
+    font-size: 10px;
+  }
+
+  .dashboard-card-copy span {
+    font-size: 9px;
+  }
+
+  .dashboard-card-arrow {
+    font-size: 16px;
+  }
+
+  .dashboard-card-top {
+    grid-template-columns: minmax(0, 1fr) 34px;
+  }
+
+  .dashboard-history-button {
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    margin: 8px 5px 0 0;
+    border-radius: 9px;
+  }
+
+  .dashboard-card-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .dashboard-card-actions button {
+    min-height: 36px;
+    font-size: 10px;
+  }
+
+  .dashboard-manage {
+    border-right: 0 !important;
+    border-bottom: 1px solid #edf2f1 !important;
+  }
+
+  .dashboard-manage-icon {
+    display: none;
+  }
+}
+
+
+/* Consistent action row sizing across every dashboard card. */
+.dashboard-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.dashboard-card-top {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.dashboard-card-actions {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: stretch;
+  min-width: 0;
+}
+
+.dashboard-card-actions button {
+  min-width: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dashboard-card-actions .dashboard-manage {
+  border-right: 1px solid #edf2f1 !important;
+  border-bottom: 0 !important;
+}
+
+/* History pagination controls */
+.dashboard-history-view-more-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 14px 0 4px;
+}
+
+.dashboard-history-view-more {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 0 18px;
+  border: 1px solid #dce9e6;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--dash-accent-dark, #216d61);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.dashboard-history-view-more:hover {
+  background: #f1faf7;
+}
+
+.dashboard-history-view-more:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* Compact 2-up card layout; actions remain horizontal at all phone widths. */
+@media (max-width: 699px) {
+  .dashboard-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .dashboard-card {
+    min-height: 210px;
+  }
+
+  .dashboard-card-top {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .dashboard-card-top .dashboard-card-main {
+    flex: 1 1 auto;
+    min-height: 142px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 7px;
+    padding: 12px;
+  }
+
+  .dashboard-card-icon {
+    display: none;
+  }
+
+  .dashboard-card-copy {
+    min-width: 0;
+  }
+
+  .dashboard-card-copy h3 {
+    font-size: 13px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .dashboard-card-copy span {
+    font-size: 9px;
+  }
+
+  .dashboard-card-copy p,
+  .dashboard-card-last-updated {
+    font-size: 9px;
+    line-height: 1.35;
+  }
+
+  .dashboard-history-button {
+    width: 100%;
+    min-width: 0;
+    height: 32px;
+    margin: 0;
+    border-radius: 0;
+    border-top: 1px solid #edf2f1;
+  }
+
+  .dashboard-card-actions {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .dashboard-card-actions button {
+    min-height: 40px;
+    padding: 5px 3px;
+    font-size: 9px;
+    gap: 3px;
+  }
+
+  .dashboard-manage-icon {
+    display: none;
+  }
+}
+
+
+/* Final placement refinement: history control overlays the card's top-right corner. */
+.dashboard-card {
+  position: relative;
+}
+
+.dashboard-card-top {
+  position: relative;
+  display: block;
+  padding-top: 0;
+}
+
+.dashboard-card-top .dashboard-card-main {
+  width: 100%;
+  min-height: 100%;
+  padding-right: 54px;
+}
+
+.dashboard-history-button {
+  position: absolute;
+  z-index: 2;
+  top: 12px;
+  right: 12px;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  margin: 0;
+  border-radius: 10px;
+  border: 1px solid #dce9e6;
+  background: #f7faf9;
+}
+
+.dashboard-history-button-label {
+  display: none;
+}
+
+/* Pagination lives after the reviews inside the modal's scrollable content. */
+.dashboard-history-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.dashboard-history-list {
+  flex: 0 0 auto;
+}
+
+.dashboard-history-footer {
+  flex: 0 0 auto;
+  margin-top: 10px;
+}
+
+.dashboard-history-view-more-wrap {
+  flex: 0 0 auto;
+  padding: 12px 0 8px;
+}
+
+@media (max-width: 699px) {
+  .dashboard-card-top {
+    display: block;
+  }
+
+  .dashboard-card-top .dashboard-card-main {
+    min-height: 142px;
+    padding: 12px 48px 12px 12px;
+  }
+
+  .dashboard-history-button {
+    top: 9px;
+    right: 9px;
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    margin: 0;
+    border-radius: 9px;
+    border: 1px solid #dce9e6;
+  }
+}
+
+
+/* =========================================================
+   DASHBOARD CARD — COMPACT, PROFESSIONAL MOBILE REFINEMENT
+   Target: reduce previous 210px card minimum height by ~15%.
+   ========================================================= */
+@media (max-width: 699px) {
+  .dashboard-grid {
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .dashboard-card {
+    min-height: 179px;
+    display: flex;
+    flex-direction: column;
+    border-radius: 14px;
+  }
+
+  .dashboard-card-top {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: block;
+  }
+
+  .dashboard-card-top .dashboard-card-main {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 136px;
+    display: block;
+    padding: 12px 42px 10px 12px;
+    text-align: left;
+  }
+
+  .dashboard-card-copy {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+    gap: 0;
+  }
+
+  .dashboard-card-copy > span {
+    display: block;
+    margin: 0 0 5px;
+    color: #85849a;
+    font-size: 9px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+  }
+
+  .dashboard-card-copy h3 {
+    width: 100%;
+    margin: 0 0 5px;
+    color: #1c1b2b;
+    font-size: 13px;
+    font-weight: 750;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+
+  .dashboard-card-copy p,
+  .dashboard-card-last-updated {
+    width: 100%;
+    margin: 0;
+    color: #77778e;
+    font-size: 9px;
+    font-weight: 500;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+  }
+
+  .dashboard-card-last-updated {
+    margin-top: 3px;
+  }
+
+  .dashboard-card-arrow {
+    display: none;
+  }
+
+  .dashboard-history-button {
+    top: 9px;
+    right: 9px;
+    width: 29px;
+    min-width: 29px;
+    height: 29px;
+    margin: 0;
+    border-radius: 9px;
+  }
+
+  .dashboard-card-actions {
+    flex: 0 0 35px;
+    min-height: 35px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .dashboard-card-actions button {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    min-height: 35px;
+    padding: 4px 2px;
+    font-size: 9px;
+    font-weight: 750;
+    line-height: 1.1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .dashboard-manage-icon {
+    display: none;
+  }
+}

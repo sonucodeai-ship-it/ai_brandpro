@@ -74,6 +74,8 @@ function WebsiteHistory() {
   const [websites, setWebsites] = useState([]);
   const [business, setBusiness] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [totalWebsites, setTotalWebsites] = useState(0);
   const [deletingId, setDeletingId] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [error, setError] = useState("");
@@ -104,6 +106,7 @@ function WebsiteHistory() {
 
       setBusiness(data.business || null);
       setWebsites(Array.isArray(data.websites) ? data.websites : []);
+      setTotalWebsites(Number(data.total ?? data.total_count) || 0);
     } catch (error) {
       console.error("Website history loading failed:", error);
 
@@ -117,6 +120,53 @@ function WebsiteHistory() {
       setLoading(false);
     }
   }, [navigate]);
+
+  const loadMoreWebsites = useCallback(async () => {
+    if (loadingMore || loading || websites.length >= totalWebsites) return;
+
+    const token = getAuthToken();
+    if (!token) {
+      handleUnauthorized(navigate);
+      return;
+    }
+
+    try {
+      setLoadingMore(true);
+      setError("");
+
+      const data = await requestJson(
+        `${API_BASE_URL}/api/your-website/history?offset=${websites.length}`,
+        {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        },
+        "Unable to load more website histories."
+      );
+
+      const nextWebsites = Array.isArray(data.websites) ? data.websites : [];
+      setWebsites((previous) => {
+        const existingIds = new Set(previous.map((item) => Number(item.website_version_id)));
+        return [
+          ...previous,
+          ...nextWebsites.filter((item) => !existingIds.has(Number(item.website_version_id))),
+        ];
+      });
+      setTotalWebsites(Number(data.total ?? data.total_count) || 0);
+    } catch (error) {
+      console.error("Loading more website history failed:", error);
+
+      if (error?.status === 401) {
+        handleUnauthorized(navigate);
+        return;
+      }
+
+      setError(error.message || "Unable to load more website histories.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, loading, websites.length, totalWebsites, navigate]);
 
   useEffect(() => {
     loadHistory();
@@ -209,6 +259,7 @@ function WebsiteHistory() {
             websiteVersionId
         )
       );
+      setTotalWebsites((previous) => Math.max(0, previous - 1));
 
       setSuccess(
         data.message ||
@@ -287,11 +338,11 @@ function WebsiteHistory() {
         <section className="website-history-summary">
           <div>
             <span>WEBSITE VERSIONS</span>
-            <strong>{websites.length}</strong>
+            <strong>{totalWebsites}</strong>
           </div>
           <p>
-            Each card represents one generated website version. Opening a card
-            loads that exact version using its unique public URL.
+            Showing {websites.length} of {totalWebsites} saved website versions.
+            Each card opens that exact version using its unique public URL.
           </p>
         </section>
 
@@ -424,6 +475,23 @@ function WebsiteHistory() {
               );
             })}
           </section>
+        )}
+
+        {websites.length > 0 && websites.length < totalWebsites && (
+          <div className="website-history-pagination">
+            <button
+              type="button"
+              className="website-history-view-more"
+              onClick={loadMoreWebsites}
+              disabled={loadingMore}
+            >
+              {loadingMore ? "Loading websites..." : "View more websites"}
+              {!loadingMore && <span aria-hidden="true">↓</span>}
+            </button>
+            <span>
+              Showing {websites.length} of {totalWebsites}
+            </span>
+          </div>
         )}
       </div>
     </main>

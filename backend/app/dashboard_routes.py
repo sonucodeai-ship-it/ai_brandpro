@@ -5,6 +5,7 @@ import secrets
 from app.database import get_db
 from app.auth import get_current_user_id
 from app.main import format_datetime
+from app.pagination_source import PaginationParams, build_pagination_response
 
 router = APIRouter(
     prefix="/api/dashboard",
@@ -64,8 +65,10 @@ def _get_owned_dashboard(cursor, dashboard_id: int, user_id: int):
 
 @router.get("")
 def list_dashboards(
+    pagination: PaginationParams = Depends(),
     user_id: int = Depends(get_current_user_id),
 ):
+    """List the authenticated user's dashboards using shared pagination policy."""
     db = None
     cursor = None
 
@@ -82,6 +85,17 @@ def list_dashboards(
 
         cursor.execute(
             """
+            SELECT COUNT(*) AS total_count
+            FROM dashboard d
+            WHERE d.user_id = %s
+              AND d.business_id = %s
+            """,
+            (user_id, business["business_id"]),
+        )
+        total_count = int(cursor.fetchone()["total_count"])
+
+        cursor.execute(
+            """
             SELECT
                 d.dashboard_id,
                 d.public_url_id,
@@ -90,26 +104,28 @@ def list_dashboards(
                 d.dashboard_name,
                 d.created_at,
                 d.updated_at,
-                COUNT(DISTINCT q.query_id) AS question_count,
-                COUNT(DISTINCT r.review_id) AS review_count
+                (
+                    SELECT COUNT(*)
+                    FROM `query` q
+                    WHERE q.dashboard_id = d.dashboard_id
+                ) AS question_count,
+                (
+                    SELECT COUNT(*)
+                    FROM `review` r
+                    WHERE r.dashboard_id = d.dashboard_id
+                ) AS review_count
             FROM dashboard d
-            LEFT JOIN `query` q
-                ON q.dashboard_id = d.dashboard_id
-            LEFT JOIN `review` r
-                ON r.dashboard_id = d.dashboard_id
             WHERE d.user_id = %s
               AND d.business_id = %s
-            GROUP BY
-                d.dashboard_id,
-                d.public_url_id,
-                d.user_id,
-                d.business_id,
-                d.dashboard_name,
-                d.created_at,
-                d.updated_at
-            ORDER BY d.created_at ASC, d.dashboard_id ASC
+            ORDER BY d.created_at DESC, d.dashboard_id DESC
+            LIMIT %s OFFSET %s
             """,
-            (user_id, business["business_id"]),
+            (
+                user_id,
+                business["business_id"],
+                pagination.limit,
+                pagination.offset,
+            ),
         )
 
         dashboards = cursor.fetchall()
@@ -119,11 +135,20 @@ def list_dashboards(
                 dashboard.get("updated_at")
             )
 
-        return {
-            "success": True,
-            "business": business,
-            "dashboards": dashboards,
-        }
+        return build_pagination_response(
+            items=dashboards,
+            total=total_count,
+            pagination=pagination,
+            items_key="dashboards",
+            extra={
+                "business": business,
+                # Preserve the existing response fields for current clients.
+                "total_count": total_count,
+                "has_more": (
+                    pagination.offset + len(dashboards) < total_count
+                ),
+            },
+        )
 
     except HTTPException:
         raise
@@ -418,12 +443,13 @@ def get_public_dashboard_questions(public_url_id: str):
 @router.get("/{dashboard_id}/history")
 def get_dashboard_review_history(
     dashboard_id: int,
+    pagination: PaginationParams = Depends(),
     user_id: int = Depends(get_current_user_id),
 ):
     """
-    Return all reviews belonging to an authenticated user's dashboard.
+    Return a paginated review history for an authenticated user's dashboard.
 
-    Ownership is verified before any review records are returned.
+    Dashboard ownership is verified before review records are returned.
     """
     db = None
     cursor = None
@@ -446,6 +472,16 @@ def get_dashboard_review_history(
 
         cursor.execute(
             """
+            SELECT COUNT(*) AS total_count
+            FROM `review`
+            WHERE dashboard_id = %s
+            """,
+            (dashboard_id,),
+        )
+        total_count = int(cursor.fetchone()["total_count"])
+
+        cursor.execute(
+            """
             SELECT
                 review_id,
                 review_text,
@@ -455,8 +491,13 @@ def get_dashboard_review_history(
             FROM `review`
             WHERE dashboard_id = %s
             ORDER BY created_time DESC, review_id DESC
+            LIMIT %s OFFSET %s
             """,
-            (dashboard_id,),
+            (
+                dashboard_id,
+                pagination.limit,
+                pagination.offset,
+            ),
         )
 
         reviews = cursor.fetchall()
@@ -466,11 +507,18 @@ def get_dashboard_review_history(
                 review.get("created_time")
             )
 
-        return {
-            "success": True,
-            "dashboard_id": dashboard_id,
-            "reviews": reviews,
-        }
+        return build_pagination_response(
+            items=reviews,
+            total=total_count,
+            pagination=pagination,
+            items_key="reviews",
+            extra={
+                "dashboard_id": dashboard_id,
+                # Preserve the existing response fields for current clients.
+                "total_count": total_count,
+                "has_more": pagination.offset + len(reviews) < total_count,
+            },
+        )
 
     except HTTPException:
         raise

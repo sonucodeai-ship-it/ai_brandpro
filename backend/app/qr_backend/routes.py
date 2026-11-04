@@ -5,6 +5,7 @@ and downloads are free by product requirement.
 """
 from __future__ import annotations
 
+import json
 import secrets
 from datetime import date, datetime
 from typing import Any, Literal
@@ -15,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.auth import get_current_user_id
 from app.database import get_db
+from app.qr_backend.animated_qr_generator import generate_animated_design, parse_animated_design
 
 router = APIRouter(tags=["QR Codes"])
 
@@ -36,6 +38,10 @@ class QREventRequest(BaseModel):
     session_id: str | None = Field(default=None, max_length=80)
 
 
+class QRPosterGenerateRequest(BaseModel):
+    orientation: Literal["landscape", "portrait"] = "landscape"
+
+
 def _json_value(value: Any) -> Any:
     if isinstance(value, (datetime, date)):
         return value.isoformat()
@@ -50,7 +56,7 @@ def _clean_row(row: dict | None) -> dict | None:
 
 def _get_business(cursor, user_id: int) -> dict:
     cursor.execute(
-        """SELECT business_id, business_name, business_type
+        """SELECT business_id, business_name, business_type, about_business, year_established
            FROM business_info WHERE user_id = %s
            ORDER BY business_id ASC LIMIT 1""",
         (user_id,),
@@ -65,7 +71,7 @@ def _owned_qr(cursor, qr_id: int, user_id: int, include_deleted: bool = False) -
     deleted_clause = "" if include_deleted else " AND q.is_deleted = FALSE"
     cursor.execute(
         f"""SELECT q.qr_id, q.user_id, q.business_id, q.qr_token, q.qr_name,
-                   q.dashboard_id, q.website_version_id, q.is_active, q.is_deleted,
+                   q.dashboard_id, q.website_version_id, q.animated_qr, q.is_active, q.is_deleted,
                    q.created_at, q.updated_at, d.dashboard_name, d.public_url_id AS dashboard_public_url_id,
                    v.version_number, v.public_url_id AS website_public_url_id,
                    b.business_name
@@ -192,7 +198,8 @@ def list_qr_codes(user_id: int = Depends(get_current_user_id)):
         cursor = db.cursor(dictionary=True)
         cursor.execute(
             """SELECT q.qr_id, q.qr_name, q.qr_token, q.dashboard_id, q.website_version_id,
-                      q.is_active, q.created_at, q.updated_at,
+                      q.is_active, q.created_at, q.updated_at, q.animated_qr,
+                      (q.animated_qr IS NOT NULL) AS has_animated_experience,
                       d.dashboard_name, d.public_url_id AS dashboard_public_url_id,
                       v.version_number, v.public_url_id AS website_public_url_id,
                       b.business_name,
@@ -364,6 +371,81 @@ def qr_analytics(qr_id: int, user_id: int = Depends(get_current_user_id)):
     except Error as exc:
         print(f"QR analytics database error: {exc}")
         raise HTTPException(status_code=500, detail="Unable to load QR analytics.") from exc
+    finally:
+        if cursor:
+            cursor.close()
+        if db:
+            db.close()
+
+
+
+@router.get("/api/qr-codes/{qr_id}/animated-design")
+def get_qr_animated_design(qr_id: int, user_id: int = Depends(get_current_user_id)):
+    """Return the saved AI poster design for an owned QR, if one exists."""
+    db = cursor = None
+    try:
+        db = get_db()
+        cursor = db.cursor(dictionary=True)
+        qr = _owned_qr(cursor, qr_id, user_id)
+        return {
+            "success": True,
+            "qr_id": qr_id,
+            "animated_qr": parse_animated_design(qr.get("animated_qr")),
+        }
+    except HTTPException:
+        raise
+    except Error as exc:
+        print(f"Animated QR design read error: {exc}")
+        raise HTTPException(status_code=500, detail="Unable to load the saved QR poster.") from exc
+    finally:
+        if cursor:
+            cursor.close()
+        if db:
+            db.close()
+
+
+@router.post("/api/qr-codes/{qr_id}/animated-design")
+def generate_qr_animated_design(
+    qr_id: int,
+    payload: QRPosterGenerateRequest,
+    user_id: int = Depends(get_current_user_id),
+):
+    """Generate/regenerate a business-specific poster and persist it per QR."""
+    db = cursor = None
+    try:
+        db = get_db()
+        cursor = db.cursor(dictionary=True)
+        qr = _owned_qr(cursor, qr_id, user_id)
+        business = _get_business(cursor, user_id)
+        if int(qr["business_id"]) != int(business["business_id"]):
+            raise HTTPException(status_code=403, detail="This QR does not belong to your business.")
+
+        design = generate_animated_design(
+            business_name=business["business_name"],
+            business_type=business.get("business_type"),
+            qr_name=qr.get("qr_name"),
+            dashboard_name=qr.get("dashboard_name"),
+            about_business=business.get("about_business"),
+            year_established=business.get("year_established"),
+            orientation=payload.orientation,
+        )
+        cursor.execute(
+            """UPDATE business_qr_code
+               SET animated_qr = %s, updated_at = CURRENT_TIMESTAMP
+               WHERE qr_id = %s AND user_id = %s AND is_deleted = FALSE""",
+            (json.dumps(design, ensure_ascii=False), qr_id, user_id),
+        )
+        db.commit()
+        return {"success": True, "qr_id": qr_id, "animated_qr": design}
+    except HTTPException:
+        if db:
+            db.rollback()
+        raise
+    except Error as exc:
+        if db:
+            db.rollback()
+        print(f"Animated QR poster database error: {exc}")
+        raise HTTPException(status_code=500, detail="Unable to save the generated QR poster.") from exc
     finally:
         if cursor:
             cursor.close()

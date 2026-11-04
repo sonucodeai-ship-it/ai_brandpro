@@ -698,3 +698,27 @@
   .business-info-staff-fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .business-info-staff-row { padding: 12px; }
 }
+
+
+/* Optional social profile fields */
+.business-info-social-section {
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid #edf0f5;
+}
+.business-info-social-heading {
+  margin-bottom: 18px;
+}
+.business-info-social-heading h3 {
+  margin: 0;
+  color: #202a3c;
+  font-size: 15px;
+  line-height: 1.4;
+  font-weight: 720;
+}
+.business-info-social-heading p {
+  margin: 5px 0 0;
+  color: #7b8495;
+  font-size: 12px;
+  line-height: 1.6;
+}

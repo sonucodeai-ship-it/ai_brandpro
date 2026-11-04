@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import "./your_website.css";
+import useProcessing from "../processing_structure/hooks/useProcessing";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
@@ -57,6 +58,7 @@ async function requestJson(url, options = {}, fallbackMessage = "Request failed.
 
 function YourWebsite() {
   const navigate = useNavigate();
+  const processing = useProcessing();
   const mountedRef = useRef(true);
 
   const [business, setBusiness] = useState(null);
@@ -152,7 +154,19 @@ function YourWebsite() {
       return;
     }
 
+    let processingTask;
     try {
+      processingTask = processing.start({
+        title: "Preparing your business questions",
+        message: "Understanding your business information.",
+        stageIntervalMs: 6500,
+        stages: [
+          { progress: 18, title: "Understanding your business", message: "Reviewing the information saved in your business profile." },
+          { progress: 42, title: "Finding the right questions", message: "Identifying the details customers need to know." },
+          { progress: 70, title: "Writing your questions", message: "Preparing clear, business-specific questions." },
+          { progress: 88, title: "Finalising your questionnaire", message: "Organising the questions for you to review." },
+        ],
+      });
       setGeneratingQuestions(true);
       setError("");
       setSuccess("");
@@ -206,8 +220,16 @@ function YourWebsite() {
       setColorTheme1(null);
       setColorTheme2(null);
       setSuccess("Your business-specific questions are ready.");
+      processingTask?.complete({
+        title: "Questions are ready",
+        message: "Your business-specific questions are ready."
+      });
     } catch (error) {
       console.error("Website question generation failed:", error);
+      processingTask?.fail({
+        title: "Could not prepare questions",
+        message: error.message || "Please try again."
+      });
 
       if (error?.status === 401) {
         handleUnauthorized(navigate);
@@ -222,7 +244,7 @@ function YourWebsite() {
         setGeneratingQuestions(false);
       }
     }
-  }, [navigate]);
+  }, [navigate, processing]);
 
   const answeredCount = useMemo(
     () =>
@@ -288,7 +310,20 @@ function YourWebsite() {
       return;
     }
 
+    let processingTask;
     try {
+      processingTask = processing.start({
+        title: "Creating your business website",
+        message: "Reviewing your business details and selected content.",
+        stageIntervalMs: 10000,
+        stages: [
+          { progress: 16, title: "Reviewing your business details", message: "Preparing your services, products, brand colours and customer information." },
+          { progress: 36, title: "Planning your website layout", message: "Choosing a structure that fits your business and its content." },
+          { progress: 58, title: "Creating your website content", message: "Writing the sections and arranging your business information." },
+          { progress: 78, title: "Building the website design", message: "Putting the page sections, styling and visual elements together." },
+          { progress: 90, title: "Checking the final website", message: "Finishing the generated showcase before opening the preview." },
+        ],
+      });
       setGeneratingWebsite(true);
       setError("");
       setSuccess("");
@@ -323,12 +358,20 @@ function YourWebsite() {
         );
       }
 
+      processingTask?.complete({
+        title: "Your website is ready",
+        message: "Opening your newly generated customer showcase."
+      });
       navigate(
         `/your-website/preview/${encodeURIComponent(publicUrlId)}`,
         { replace: true }
       );
     } catch (error) {
       console.error("Website generation failed:", error);
+      processingTask?.fail({
+        title: "Website generation failed",
+        message: error.message || "Please try again."
+      });
 
       if (error?.status === 401) {
         handleUnauthorized(navigate);

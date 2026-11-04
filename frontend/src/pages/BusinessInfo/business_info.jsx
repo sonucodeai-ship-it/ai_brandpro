@@ -17,6 +17,8 @@ function BusinessInfo() {
     about_business: "",
     year_established: "",
     google_review_link: "",
+    instagram_link: "",
+    facebook_link: "",
   });
   const [updatedAtFormatted, setUpdatedAtFormatted] = useState("");
   const [loading, setLoading] = useState(true);
@@ -68,6 +70,8 @@ function BusinessInfo() {
             about_business: data.about_business || "",
             year_established: data.year_established ? String(data.year_established) : "",
             google_review_link: data.google_review_link || "",
+            instagram_link: data.instagram_link || "",
+            facebook_link: data.facebook_link || "",
           });
           setUpdatedAtFormatted(data.updated_at_formatted || "");
         }
@@ -160,6 +164,8 @@ function BusinessInfo() {
           about_business: formData.about_business.trim(),
           year_established: Number(formData.year_established),
           google_review_link: formData.google_review_link.trim(),
+          instagram_link: formData.instagram_link.trim() || null,
+          facebook_link: formData.facebook_link.trim() || null,
         }),
       });
 
@@ -575,6 +581,41 @@ function BusinessInfo() {
               </span>
             </div>
 
+
+            {/* OPTIONAL SOCIAL MEDIA LINKS */}
+            <section className="business-info-social-section" aria-labelledby="business-social-title">
+              <div className="business-info-social-heading">
+                <h3 id="business-social-title">Social media profiles</h3>
+                <p>Add your business profile links. Leave either field empty if you do not use that platform.</p>
+              </div>
+
+              <div className="business-info-field">
+                <label htmlFor="instagram_link">Instagram profile link</label>
+                <div className="business-info-input-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <rect x="3" y="3" width="18" height="18" rx="5" stroke="currentColor" strokeWidth="1.8" />
+                    <circle cx="12" cy="12" r="4" stroke="currentColor" strokeWidth="1.8" />
+                    <circle cx="17.5" cy="6.5" r="1" fill="currentColor" />
+                  </svg>
+                  <input id="instagram_link" name="instagram_link" type="url" inputMode="url"
+                    placeholder="https://www.instagram.com/yourbusiness"
+                    value={formData.instagram_link} onChange={handleChange} maxLength={1000} />
+                </div>
+              </div>
+
+              <div className="business-info-field">
+                <label htmlFor="facebook_link">Facebook page link</label>
+                <div className="business-info-input-wrap">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M14 21v-8h3l.5-3H14V8.2c0-.9.3-1.5 1.7-1.5h1.9V4c-.3 0-1.4-.2-2.7-.2-2.8 0-4.6 1.7-4.6 4.7V10H7.5v3H10v8H14Z" fill="currentColor" />
+                  </svg>
+                  <input id="facebook_link" name="facebook_link" type="url" inputMode="url"
+                    placeholder="https://www.facebook.com/yourbusiness"
+                    value={formData.facebook_link} onChange={handleChange} maxLength={1000} />
+                </div>
+              </div>
+              <span className="business-info-hint">Only saved social links will appear as buttons on your public website.</span>
+            </section>
 
             {error && (
               <div className="business-info-message error" role="alert">

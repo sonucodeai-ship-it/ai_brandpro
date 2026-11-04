@@ -119,14 +119,19 @@ def save_business_info(request: BusinessInfoRequest, authorization: str = Header
                 SET owner_name = %s, phone_number = %s,
                     business_name = %s, business_type = %s,
                     about_business = %s, year_established = %s,
-                    google_review_link = %s
+                    google_review_link = %s,
+                    instagram_link = %s,
+                    facebook_link = %s
                 WHERE user_id = %s
                 """,
                 (
                     request.owner_name.strip(), request.phone_number.strip(),
                     request.business_name.strip(), request.business_type.strip(),
                     request.about_business.strip(), request.year_established,
-                    str(request.google_review_link), user_id,
+                    str(request.google_review_link),
+                    str(request.instagram_link) if request.instagram_link else None,
+                    str(request.facebook_link) if request.facebook_link else None,
+                    user_id,
                 ),
             )
             message = "Business information updated successfully."
@@ -135,14 +140,17 @@ def save_business_info(request: BusinessInfoRequest, authorization: str = Header
                 """
                 INSERT INTO business_info (
                     user_id, owner_name, phone_number, business_name,
-                    business_type, about_business, year_established, google_review_link
-                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    business_type, about_business, year_established, google_review_link,
+                    instagram_link, facebook_link
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     user_id, request.owner_name.strip(), request.phone_number.strip(),
                     request.business_name.strip(), request.business_type.strip(),
                     request.about_business.strip(), request.year_established,
                     str(request.google_review_link),
+                    str(request.instagram_link) if request.instagram_link else None,
+                    str(request.facebook_link) if request.facebook_link else None,
                 ),
             )
             business_id = int(cursor.lastrowid)
@@ -154,7 +162,7 @@ def save_business_info(request: BusinessInfoRequest, authorization: str = Header
             _sync_staff(cursor, user_id, business_id, request.staff_members)
 
         cursor.execute(
-            "SELECT owner_name, phone_number, updated_at FROM business_info WHERE business_id = %s LIMIT 1",
+            "SELECT owner_name, phone_number, instagram_link, facebook_link, updated_at FROM business_info WHERE business_id = %s LIMIT 1",
             (business_id,),
         )
         saved = cursor.fetchone()
@@ -173,6 +181,8 @@ def save_business_info(request: BusinessInfoRequest, authorization: str = Header
             "about_business": request.about_business.strip(),
             "year_established": request.year_established,
             "google_review_link": str(request.google_review_link),
+            "instagram_link": str(request.instagram_link) if request.instagram_link else None,
+            "facebook_link": str(request.facebook_link) if request.facebook_link else None,
             "updated_at": saved["updated_at"].isoformat() if saved and saved["updated_at"] else None,
             "updated_at_formatted": format_datetime(saved["updated_at"]) if saved and saved["updated_at"] else None,
         }
@@ -204,7 +214,7 @@ def get_business_info(authorization: str = Header(...)):
             """
             SELECT business_id, owner_name, phone_number, business_name,
                    business_type, about_business, year_established,
-                   google_review_link, updated_at
+                   google_review_link, instagram_link, facebook_link, updated_at
             FROM business_info
             WHERE user_id = %s
             LIMIT 1
@@ -225,6 +235,8 @@ def get_business_info(authorization: str = Header(...)):
                 "about_business": None,
                 "year_established": None,
                 "google_review_link": None,
+                "instagram_link": None,
+                "facebook_link": None,
                 "updated_at": None,
                 "updated_at_formatted": None,
             }
@@ -242,6 +254,8 @@ def get_business_info(authorization: str = Header(...)):
             "about_business": business["about_business"],
             "year_established": int(business["year_established"]) if business["year_established"] is not None else None,
             "google_review_link": business["google_review_link"],
+            "instagram_link": business.get("instagram_link"),
+            "facebook_link": business.get("facebook_link"),
             "updated_at": business["updated_at"].isoformat() if business["updated_at"] else None,
             "updated_at_formatted": format_datetime(business["updated_at"]) if business["updated_at"] else None,
         }

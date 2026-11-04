@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import "./website_edit.css";
+import useProcessing from "../processing_structure/hooks/useProcessing";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
@@ -69,6 +70,7 @@ async function requestJson(
 
 function EditWebsite() {
   const navigate = useNavigate();
+  const processing = useProcessing();
   const { websiteVersionId } = useParams();
 
   const versionId = useMemo(
@@ -195,7 +197,20 @@ function EditWebsite() {
       })),
     };
 
+    let processingTask;
     try {
+      processingTask = processing.start({
+        title: "Updating your website",
+        message: "Reviewing the changes you made.",
+        stageIntervalMs: 10000,
+        stages: [
+          { progress: 18, title: "Reviewing your changes", message: "Checking the updated answers and selected brand colours." },
+          { progress: 40, title: "Refreshing website content", message: "Applying your latest business information to the page." },
+          { progress: 64, title: "Rebuilding the website design", message: "Regenerating the layout and visual presentation." },
+          { progress: 84, title: "Finishing the update", message: "Preparing the refreshed website for preview." },
+          { progress: 91, title: "Saving your updated version", message: "Completing the update while keeping your existing version URL." },
+        ],
+      });
       setSaving(true);
       setError("");
 
@@ -213,6 +228,11 @@ function EditWebsite() {
         WEBSITE_UPDATE_TIMEOUT_MS
       );
 
+      processingTask?.complete({
+        title: "Website updated",
+        message: "Your changes have been saved successfully."
+      });
+
       if (data.public_url_id) {
         navigate(
           `/your-website/preview/${encodeURIComponent(
@@ -228,6 +248,10 @@ function EditWebsite() {
       });
     } catch (error) {
       console.error("Website update failed:", error);
+      processingTask?.fail({
+        title: "Website update failed",
+        message: error.message || "Your existing version has not been intentionally replaced. Please check history before retrying."
+      });
 
       if (error?.status === 401) {
         handleUnauthorized(navigate);

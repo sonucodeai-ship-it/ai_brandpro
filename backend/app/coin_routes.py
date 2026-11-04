@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.auth import get_current_user_id
 from app.database import get_db
 from app.main import now_utc, serialize_datetime
+from app.pagination_source import PaginationParams, build_pagination_response
 
 
 router = APIRouter(prefix="/api/coins", tags=["Coins"])
@@ -917,28 +918,7 @@ def get_coin_management(user_id: int = Depends(get_current_user_id)):
 
         subscription = _get_active_subscription(cursor, balance_id) if balance_id else None
 
-        history = []
-        if balance_id:
-            cursor.execute(
-                """
-                SELECT
-                    coin_transaction_history_id,
-                    transaction_type,
-                    rule_no,
-                    coins,
-                    balance_before,
-                    balance_after,
-                    reference_id,
-                    description,
-                    created_at
-                FROM coin_transaction_history
-                WHERE coin_balance_id = %s
-                ORDER BY coin_transaction_history_id DESC
-                LIMIT 20
-                """,
-                (balance_id,),
-            )
-            history = cursor.fetchall() or []
+        # Transaction history is fetched lazily from /transactions.
 
         subscription_history = []
         if balance_id:
@@ -995,16 +975,7 @@ def get_coin_management(user_id: int = Depends(get_current_user_id)):
             ],
             # Backward-compatible complete rule registry.
             "rules": list(COIN_TRANSACTION_RULES.values()),
-            "transactions": [
-                {
-                    **item,
-                    "coins": int(item["coins"]),
-                    "balance_before": int(item["balance_before"]),
-                    "balance_after": int(item["balance_after"]),
-                    "created_at": serialize_datetime(item["created_at"]),
-                }
-                for item in history
-            ],
+            "transactions": [],  # Loaded on demand via GET /transactions.
             "subscription_history": [
                 {
                     **item,
@@ -1014,6 +985,112 @@ def get_coin_management(user_id: int = Depends(get_current_user_id)):
                 for item in subscription_history
             ],
         }
+    finally:
+        if cursor:
+            cursor.close()
+        if db:
+            db.close()
+
+
+# ============================================================
+# PAGINATED TRANSACTION HISTORY
+# ============================================================
+
+
+@router.get("/transactions")
+def get_coin_transactions(
+    pagination: PaginationParams = Depends(),
+    user_id: int = Depends(get_current_user_id),
+):
+    """
+    Return a page of the authenticated owner's coin ledger.
+
+    Page size, offset validation, and sort direction come from the shared
+    pagination dependency. The frontend omits the page-size parameter so
+    pagination_source.py remains the single source of truth.
+    """
+    db = None
+    cursor = None
+
+    try:
+        db = get_db()
+        cursor = db.cursor(dictionary=True)
+
+        business = _get_owner_business(cursor, user_id)
+        business_id = int(business["business_id"])
+        balance = _get_balance_row(cursor, user_id, business_id)
+        balance_id = int(balance["coin_balance_id"]) if balance else None
+
+        if not balance_id:
+            return build_pagination_response(
+                items=[],
+                total=0,
+                pagination=pagination,
+                items_key="transactions",
+            )
+
+        cursor.execute(
+            """
+            SELECT COUNT(*) AS total
+            FROM coin_transaction_history
+            WHERE coin_balance_id = %s
+            """,
+            (balance_id,),
+        )
+        count_row = cursor.fetchone() or {}
+        total = int(count_row.get("total") or 0)
+
+        # SortDirection is an enum with only ASC / DESC values. This is a
+        # safe SQL keyword interpolation; user-provided identifiers are never used.
+        direction = pagination.direction.value.upper()
+
+        cursor.execute(
+            f"""
+            SELECT
+                coin_transaction_history_id,
+                transaction_type,
+                rule_no,
+                coins,
+                balance_before,
+                balance_after,
+                reference_id,
+                description,
+                created_at
+            FROM coin_transaction_history
+            WHERE coin_balance_id = %s
+            ORDER BY created_at {direction}, coin_transaction_history_id {direction}
+            LIMIT %s OFFSET %s
+            """,
+            (balance_id, pagination.limit, pagination.offset),
+        )
+        rows = cursor.fetchall() or []
+
+        transactions = [
+            {
+                **item,
+                "coins": int(item["coins"]),
+                "balance_before": int(item["balance_before"]),
+                "balance_after": int(item["balance_after"]),
+                "created_at": serialize_datetime(item["created_at"]),
+            }
+            for item in rows
+        ]
+
+        return build_pagination_response(
+            items=transactions,
+            total=total,
+            pagination=pagination,
+            items_key="transactions",
+        )
+
+    except HTTPException:
+        raise
+    except Exception as error:
+        print(f"Coin transaction history error: {error}")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to load coin transactions.",
+        ) from error
     finally:
         if cursor:
             cursor.close()

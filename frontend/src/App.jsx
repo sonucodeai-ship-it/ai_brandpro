@@ -33,6 +33,9 @@ import AdminBusiness from "./pages/Admin/AdminBusiness";
 import AdminStaff from "./pages/Admin/AdminStaff";
 import AdminAuditLogs from "./pages/Admin/AdminAuditLogs";
 
+import { ProcessingProvider } from "./processing_structure/ProcessingContext";
+import GlobalProcessing from "./processing_structure/components/GlobalProcessing";
+
 const API_BASE_URL = String(
   import.meta.env.VITE_API_BASE_URL ||
     import.meta.env.VITE_BACKEND_URL ||
@@ -320,7 +323,10 @@ function AppRoutes() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AppRoutes />
+      <ProcessingProvider>
+        <AppRoutes />
+        <GlobalProcessing />
+      </ProcessingProvider>
     </BrowserRouter>
   );
 }

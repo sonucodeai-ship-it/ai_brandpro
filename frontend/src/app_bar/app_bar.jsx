@@ -27,6 +27,14 @@ function AppBar() {
   const [subscriptionPurchasing, setSubscriptionPurchasing] = useState(false);
   const [coinMessage, setCoinMessage] = useState("");
   const [coinError, setCoinError] = useState("");
+  const [transactionsVisible, setTransactionsVisible] = useState(false);
+  const [transactions, setTransactions] = useState([]);
+  const [transactionsTotal, setTransactionsTotal] = useState(0);
+  const [transactionsNextOffset, setTransactionsNextOffset] = useState(null);
+  const [transactionsHasMore, setTransactionsHasMore] = useState(false);
+  const [transactionsLoading, setTransactionsLoading] = useState(false);
+  const [transactionsLoadingMore, setTransactionsLoadingMore] = useState(false);
+  const [transactionsError, setTransactionsError] = useState("");
   const [notificationOpen, setNotificationOpen] = useState(false);
 
   const menuRef = useRef(null);
@@ -155,9 +163,63 @@ function AppBar() {
     }
   };
 
+  const loadCoinTransactions = async ({ reset = false } = {}) => {
+    const token = localStorage.getItem("access_token");
+    if (!token) {
+      navigate("/login", { replace: true });
+      return;
+    }
+
+    const offset = reset ? 0 : transactions.length;
+    if (transactionsLoading || transactionsLoadingMore) return;
+    if (!reset && offset >= transactionsTotal) return;
+
+    try {
+      if (reset) setTransactionsLoading(true);
+      else setTransactionsLoadingMore(true);
+      setTransactionsError("");
+
+      const response = await fetch(
+        `${import.meta.env.VITE_API_BASE_URL}/api/coins/transactions?offset=${offset}`,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.detail || "Unable to load coin transactions.");
+      }
+
+      const nextRows = Array.isArray(data.transactions) ? data.transactions : [];
+      setTransactions((previous) => {
+        if (reset) return nextRows;
+        const knownIds = new Set(previous.map((row) => Number(row.coin_transaction_history_id)));
+        return [
+          ...previous,
+          ...nextRows.filter((row) => !knownIds.has(Number(row.coin_transaction_history_id))),
+        ];
+      });
+      setTransactionsTotal(Number(data.total) || 0);
+      setTransactionsNextOffset(data.next_offset ?? null);
+      setTransactionsHasMore(Boolean(data.has_next));
+    } catch (error) {
+      console.error("Coin transaction loading failed:", error);
+      setTransactionsError(error.message || "Unable to load coin transactions.");
+    } finally {
+      setTransactionsLoading(false);
+      setTransactionsLoadingMore(false);
+    }
+  };
+
   const toggleCoinManagement = () => {
     setCoinMessage("");
     setCoinError("");
+    setTransactionsVisible(false);
+    setTransactions([]);
+    setTransactionsTotal(0);
+    setTransactionsError("");
     setCoinOpen((current) => {
       const next = !current;
       if (next) loadCoinManagement();
@@ -423,16 +485,73 @@ function AppBar() {
                     </div>
 
                     <div className="app-bar-coin-section app-bar-coin-history-section">
-                      <div className="app-bar-coin-section-title">Recent transactions</div>
-                      {coinManagement?.transactions?.length ? (
-                        coinManagement.transactions.slice(0, 5).map((item) => (
-                          <div className="app-bar-coin-history-row" key={item.coin_transaction_history_id}>
-                            <span>{item.description}</span>
-                            <strong>−{item.coins}</strong>
+                      <div className="app-bar-coin-transactions-heading">
+                        <div className="app-bar-coin-section-title">Recent transactions</div>
+                        <button
+                          type="button"
+                          className="app-bar-coin-view-transactions"
+                          onClick={() => {
+                            const nextVisible = !transactionsVisible;
+                            setTransactionsVisible(nextVisible);
+                            if (nextVisible && transactions.length === 0) {
+                              loadCoinTransactions({ reset: true });
+                            }
+                          }}
+                          aria-expanded={transactionsVisible}
+                        >
+                          {transactionsVisible ? "Hide transactions" : "View transactions"}
+                        </button>
+                      </div>
+
+                      {transactionsVisible && (
+                        <>
+                          {transactionsLoading ? (
+                            <div className="app-bar-coin-loading">Loading transactions...</div>
+                          ) : transactionsError ? (
+                            <div className="app-bar-coin-message error">
+                              {transactionsError}
+                              <button
+                                type="button"
+                                className="app-bar-coin-view-transactions"
+                                onClick={() => loadCoinTransactions({ reset: true })}
+                              >
+                                Retry
+                              </button>
+                            </div>
+                          ) : transactions.length ? (
+                            transactions.map((item) => (
+                              <div className="app-bar-coin-history-row" key={item.coin_transaction_history_id}>
+                                <span>
+                                  <span>{item.description}</span>
+                                  <small>{item.created_at ? new Date(item.created_at).toLocaleString("en-IN", {
+                                    day: "2-digit", month: "short", year: "numeric",
+                                    hour: "2-digit", minute: "2-digit"
+                                  }) : ""}</small>
+                                </span>
+                                <strong className={String(item.transaction_type || "").toLowerCase() === "credit" ? "credit" : ""}>
+                                  {String(item.transaction_type || "").toLowerCase() === "credit" ? "+" : "−"}
+                                  {Number(item.coins || 0).toLocaleString("en-IN")}
+                                </strong>
+                              </div>
+                            ))
+                          ) : (
+                            <div className="app-bar-coin-empty">No coin transactions yet.</div>
+                          )}
+
+                          {!transactionsLoading && !transactionsError && transactionsHasMore && (
+                            <button
+                              type="button"
+                              className="app-bar-coin-view-more-transactions"
+                              onClick={() => loadCoinTransactions()}
+                              disabled={transactionsLoadingMore}
+                            >
+                              {transactionsLoadingMore ? "Loading more..." : "View more transactions"}
+                            </button>
+                          )}
+                          <div className="app-bar-coin-transactions-count">
+                            Showing {transactions.length} of {transactionsTotal}
                           </div>
-                        ))
-                      ) : (
-                        <div className="app-bar-coin-empty">No coin transactions yet.</div>
+                        </>
                       )}
                     </div>
                   </>

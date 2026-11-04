@@ -477,3 +477,55 @@
     height: 275px;
   }
 }
+
+
+/* Website history pagination: calm, centered control after the cards. */
+.website-history-pagination {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 9px;
+  margin: 24px auto 0;
+}
+
+.website-history-view-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 190px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid #dedafc;
+  border-radius: 13px;
+  background: #fff;
+  color: #5141dc;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 5px 16px rgba(15, 23, 42, 0.045);
+  transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.website-history-view-more:hover:not(:disabled) {
+  border-color: #c7c1f8;
+  background: #f8f7ff;
+  transform: translateY(-1px);
+}
+
+.website-history-view-more:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.website-history-view-more:focus-visible {
+  outline: 3px solid rgba(91, 74, 255, 0.18);
+  outline-offset: 3px;
+}
+
+.website-history-pagination > span {
+  color: #98a2b3;
+  font-size: 10px;
+  line-height: 1.4;
+}

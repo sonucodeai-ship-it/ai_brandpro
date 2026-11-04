@@ -166,6 +166,8 @@ class BusinessInfoRequest(BaseModel):
     )
 
     google_review_link: AnyHttpUrl
+    instagram_link: AnyHttpUrl | None = None
+    facebook_link: AnyHttpUrl | None = None
 
 
 class BusinessInfoResponse(BaseModel):
@@ -181,5 +183,7 @@ class BusinessInfoResponse(BaseModel):
     about_business: str | None = None
     year_established: int | None = None
     google_review_link: str | None = None
+    instagram_link: str | None = None
+    facebook_link: str | None = None
     updated_at: str | None = None
     updated_at_formatted: str | None = None

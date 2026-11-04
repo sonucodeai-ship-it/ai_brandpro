@@ -4,6 +4,8 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from app.pagination_source import PaginationParams, build_pagination_response
+
 from app.auth import get_current_user_id
 from app.database import get_db
 from app.coin_routes import authorize_usage
@@ -13,6 +15,7 @@ from .website_builder import (
     generate_website_html,
     generate_website_image_queries,
     generate_website_questions,
+    _inject_contact_actions,
 )
 from .image_search import search_website_images
 
@@ -97,7 +100,9 @@ def _get_business(
             about_business,
             year_established,
             owner_name,
-            phone_number
+            phone_number,
+            instagram_link,
+            facebook_link
         FROM business_info
         WHERE user_id = %s
         ORDER BY business_id ASC
@@ -1435,64 +1440,54 @@ def generate_website(
 
 @router.get("/history")
 def get_website_history(
+    pagination: PaginationParams = Depends(),
     user_id: int = Depends(get_current_user_id),
 ):
-    """
-    Return every generated website version.
-
-    Each website version is treated as one historical
-    customer-facing website.
-
-    Draft versions with empty HTML are excluded.
-    """
-
+    """Return generated website versions using the shared pagination policy."""
     db = None
     cursor = None
 
     try:
-
         db = get_db()
         cursor = db.cursor(dictionary=True)
 
-        # ----------------------------------------------------
-        # BUSINESS
-        # ----------------------------------------------------
-
-        business = _get_business(
-            cursor,
-            user_id,
-        )
-
-        # ----------------------------------------------------
-        # WEBSITE WORKSPACE
-        # ----------------------------------------------------
-
-        website = _get_website(
-            cursor,
-            user_id,
-            business["business_id"],
-        )
+        business = _get_business(cursor, user_id)
+        website = _get_website(cursor, user_id, business["business_id"])
 
         if not website:
+            return build_pagination_response(
+                items=[],
+                total=0,
+                pagination=pagination,
+                items_key="websites",
+                extra={"business": business},
+            )
 
-            return {
-                "success": True,
-                "business": business,
-                "websites": [],
-                "total": 0,
-            }
-
-        # ----------------------------------------------------
-        # ALL GENERATED VERSIONS
-        # ----------------------------------------------------
-
+        # Count exactly the owned, published versions included in the page query.
         cursor.execute(
             """
+            SELECT COUNT(*) AS total
+            FROM website AS w
+            INNER JOIN website_version AS v
+                ON v.website_id = w.website_id
+            WHERE w.website_id = %s
+              AND w.user_id = %s
+              AND v.html_code IS NOT NULL
+              AND v.html_code <> ''
+            """,
+            (website["website_id"], user_id),
+        )
+        count_row = cursor.fetchone() or {}
+        total = int(count_row.get("total") or 0)
+
+        # direction is enum-validated by PaginationParams; the SQL column is fixed.
+        order_direction = pagination.direction.value.upper()
+        cursor.execute(
+            f"""
             SELECT
                 w.website_id,
                 w.user_id,
                 w.business_id,
-
                 v.website_version_id,
                 v.version_number,
                 v.public_url_id,
@@ -1501,109 +1496,63 @@ def get_website_history(
                 v.color_theme_2,
                 v.created_at,
                 v.is_active
-
             FROM website AS w
-
             INNER JOIN website_version AS v
                 ON v.website_id = w.website_id
-
             WHERE w.website_id = %s
               AND w.user_id = %s
+              AND v.html_code IS NOT NULL
               AND v.html_code <> ''
-
             ORDER BY
-                v.created_at DESC,
-                v.website_version_id DESC
+                v.created_at {order_direction},
+                v.website_version_id {order_direction}
+            LIMIT %s OFFSET %s
             """,
-            (
-                website["website_id"],
-                user_id,
-            ),
+            (website["website_id"], user_id, pagination.limit, pagination.offset),
         )
 
         rows = cursor.fetchall() or []
+        websites = [
+            {
+                "website_id": row["website_id"],
+                "website_version_id": row["website_version_id"],
+                "version_number": row["version_number"],
+                "public_url_id": row["public_url_id"],
+                "html_code": row["html_code"],
+                "color_theme_1": row["color_theme_1"],
+                "color_theme_2": row["color_theme_2"],
+                "created_at": row["created_at"],
+                "is_active": bool(row["is_active"]),
+                "business_name": business["business_name"],
+                "business_type": business["business_type"],
+                "about_business": business["about_business"],
+                "year_established": business["year_established"],
+            }
+            for row in rows
+        ]
 
-        websites = []
-
-        for row in rows:
-
-            websites.append(
-                {
-                    "website_id": row[
-                        "website_id"
-                    ],
-                    "website_version_id": row[
-                        "website_version_id"
-                    ],
-                    "version_number": row[
-                        "version_number"
-                    ],
-                    "public_url_id": row[
-                        "public_url_id"
-                    ],
-                    "html_code": row[
-                        "html_code"
-                    ],
-                    "color_theme_1": row["color_theme_1"],
-                    "color_theme_2": row["color_theme_2"],
-                    "created_at": row[
-                        "created_at"
-                    ],
-                    "is_active": bool(
-                        row["is_active"]
-                    ),
-                    "business_name": business[
-                        "business_name"
-                    ],
-                    "business_type": business[
-                        "business_type"
-                    ],
-                    "about_business": business[
-                        "about_business"
-                    ],
-                    "year_established": business[
-                        "year_established"
-                    ],
-                }
-            )
-
-        return {
-            "success": True,
-            "business": business,
-            "websites": websites,
-            "total": len(websites),
-        }
+        return build_pagination_response(
+            items=websites,
+            total=total,
+            pagination=pagination,
+            items_key="websites",
+            extra={"business": business},
+        )
 
     except HTTPException:
         raise
-
     except Exception as error:
-
-        print(
-            f"Website history loading error: {error}"
-        )
-
+        logger.exception("Website history loading failed.")
         raise HTTPException(
             status_code=500,
-            detail=(
-                "Unable to load website histories."
-            ),
+            detail="Unable to load website histories.",
         ) from error
-
     finally:
-
         if cursor:
             cursor.close()
-
         if db:
             db.close()
 
-
-
-
-# ============================================================
-# EDIT EXISTING WEBSITE VERSION
-# ============================================================
 
 @router.get("/edit/{website_version_id}")
 def get_website_version_for_edit(
@@ -2316,7 +2265,9 @@ def get_public_website(
                 b.business_type,
                 b.about_business,
                 b.year_established,
-                b.phone_number
+                b.phone_number,
+                b.instagram_link,
+                b.facebook_link
 
             FROM website_version AS v
 
@@ -2344,6 +2295,30 @@ def get_public_website(
                     "Published website not found."
                 ),
             )
+
+        # Refresh backend-owned contact/social actions using the latest
+        # business profile. This lets owners update links without rebuilding
+        # the versioned showcase HTML.
+        refreshed_html = re.sub(
+            r'<div id="vg-contact-actions"(?=[\s>]).*?</div>\s*',
+            '',
+            version.get("html_code") or '',
+            count=1,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        refreshed_html = re.sub(
+            r'<style id="vg-contact-actions-styles">.*?</style>\s*',
+            '',
+            refreshed_html,
+            count=1,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        refreshed_html = _inject_contact_actions(refreshed_html, {
+            "business_name": version.get("business_name"),
+            "phone_number": version.get("phone_number"),
+            "instagram_link": version.get("instagram_link"),
+            "facebook_link": version.get("facebook_link"),
+        })
 
         # ----------------------------------------------------
         # RETURN EXACT VERSION
@@ -2385,11 +2360,11 @@ def get_public_website(
                     "year_established"
                 ],
                 "phone_number": version.get("phone_number") or "",
+                "instagram_link": version.get("instagram_link") or None,
+                "facebook_link": version.get("facebook_link") or None,
             },
 
-            "html_code": version[
-                "html_code"
-            ],
+            "html_code": refreshed_html,
 
             "color_theme_1": version["color_theme_1"],
             "color_theme_2": version["color_theme_2"],

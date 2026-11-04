@@ -1279,7 +1279,9 @@ FUNCTIONALITY IS MANDATORY:
 - Accordions/dropdowns must expand/collapse correctly and close on Escape or
   outside click where appropriate.
 - Internal anchor links should smoothly scroll without replacing the document.
-- Contact buttons may use tel: or mailto: ONLY when explicitly supplied.
+- Do NOT generate Call Now, phone, WhatsApp, or other floating contact CTA buttons.
+  The backend adds the official contact controls separately.
+- Do not create duplicate contact actions in headers, hero sections, or footers.
 - External URLs may be used only when explicitly supplied by the owner and must
   open safely in a new tab.
 - All controls need accessible labels and correct ARIA state.
@@ -1361,48 +1363,108 @@ def _normalize_contact_phone(phone_number: str) -> tuple[str, str]:
     return tel_uri, international_digits
 
 
+
+def _remove_generated_phone_actions(html_document: str) -> str:
+    """Remove AI-generated phone/WhatsApp anchors before adding canonical actions.
+
+    The generated showcase sometimes contains its own Call/WhatsApp CTA links.
+    These duplicate the backend-owned fixed action bar, so remove anchors whose
+    destinations are phone or WhatsApp URLs. Other links and page content remain.
+    """
+    phone_action_pattern = (
+        r"""<a\b(?=[^>]*\bhref\s*=\s*[\"\']\s*"""
+        r'(?:tel:|https?://(?:api\.)?wa\.me/|https?://(?:www\.)?whatsapp\.com/)'
+        r')[^>]*>.*?</a\s*>'
+    )
+    return re.sub(
+        phone_action_pattern,
+        '',
+        html_document,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+
+
 def _inject_contact_actions(html_document: str, business: dict) -> str:
+    """Inject backend-owned Call, WhatsApp, Instagram and Facebook actions.
+
+    Phone actions are shown only when a phone number is saved. Social actions
+    are shown independently only when their respective URLs are saved.
+    Existing injected markup is replaced to keep this operation idempotent.
     """
-    Add reliable Call and WhatsApp actions independently of AI output.
-    The action bar is responsive, accessible, and only shown when a phone
-    number is available in the saved business profile.
-    """
-    if 'id="vg-contact-actions"' in html_document:
-        return html_document
+    html_document = re.sub(
+        r'<div id="vg-contact-actions"(?=[\s>]).*?</div>\s*',
+        '',
+        html_document,
+        count=1,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    html_document = re.sub(
+        r'<style id="vg-contact-actions-styles">.*?</style>\s*',
+        '',
+        html_document,
+        count=1,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    html_document = _remove_generated_phone_actions(html_document)
 
     phone = str(business.get("phone_number") or "").strip()
     tel_uri, whatsapp_digits = _normalize_contact_phone(phone)
-    if not tel_uri or not whatsapp_digits:
+    business_name_raw = str(business.get("business_name") or "our business").strip()
+    business_name = html_lib.escape(business_name_raw, quote=True)
+
+    actions = []
+    if tel_uri and whatsapp_digits:
+        message = quote(
+            f"Hello {business_name_raw}, I found your website and would like to know more about your services."
+        )
+        tel_href = html_lib.escape(tel_uri, quote=True)
+        wa_href = f"https://wa.me/{whatsapp_digits}?text={message}"
+        actions.extend([
+            f"""
+  <a class="vg-contact-action vg-contact-call" href="tel:{tel_href}" aria-label="Call {business_name}" title="Call">
+    <span class="vg-contact-action-icon" aria-hidden="true">☎</span>
+    <span class="vg-contact-action-label">Call Now</span>
+  </a>""",
+            f"""
+  <a class="vg-contact-action vg-contact-whatsapp" href="{wa_href}" target="_blank" rel="noopener noreferrer" aria-label="Message {business_name} on WhatsApp" title="WhatsApp">
+    <span class="vg-contact-action-icon" aria-hidden="true">✆</span>
+    <span class="vg-contact-action-label">WhatsApp</span>
+  </a>""",
+        ])
+
+    instagram_url = str(business.get("instagram_link") or "").strip()
+    facebook_url = str(business.get("facebook_link") or "").strip()
+
+    if instagram_url:
+        href = html_lib.escape(instagram_url, quote=True)
+        actions.append(f"""
+  <a class="vg-contact-action vg-contact-social vg-contact-instagram" href="{href}" target="_blank" rel="noopener noreferrer" aria-label="Visit {business_name} on Instagram" title="Instagram">
+    <svg class="vg-contact-action-icon vg-social-svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/>
+      <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/>
+      <circle cx="17.5" cy="6.5" r="1.2" fill="currentColor"/>
+    </svg>
+  </a>""")
+
+    if facebook_url:
+        href = html_lib.escape(facebook_url, quote=True)
+        actions.append(f"""
+  <a class="vg-contact-action vg-contact-social vg-contact-facebook" href="{href}" target="_blank" rel="noopener noreferrer" aria-label="Visit {business_name} on Facebook" title="Facebook">
+    <svg class="vg-contact-action-icon vg-social-svg" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path fill="currentColor" d="M13.4 21v-8h2.7l.4-3.1h-3.1v-2c0-.9.3-1.5 1.6-1.5h1.7V3.6c-.3 0-1.3-.1-2.5-.1-2.5 0-4.2 1.5-4.2 4.3v2.1H7.2V13H10v8h3.4Z"/>
+    </svg>
+  </a>""")
+
+    if not actions:
         return html_document
 
-    business_name = html_lib.escape(
-        str(business.get("business_name") or "our business").strip(),
-        quote=True,
-    )
-    message = quote(
-        f"Hello {str(business.get('business_name') or 'there').strip()}, I found your website and would like to know more about your services."
-    )
-    tel_href = html_lib.escape(tel_uri, quote=True)
-    wa_href = f"https://wa.me/{whatsapp_digits}?text={message}"
-
     contact_markup = f"""
-<div id="vg-contact-actions" class="vg-contact-actions" aria-label="Contact {business_name}">
-  <a class="vg-contact-action vg-contact-call" href="tel:{tel_href}" aria-label="Call {business_name}">
-    <span class="vg-contact-action-icon" aria-hidden="true">☎</span>
-    <span>Call Now</span>
-  </a>
-  <a class="vg-contact-action vg-contact-whatsapp" href="{wa_href}" target="_blank" rel="noopener noreferrer" aria-label="Message {business_name} on WhatsApp">
-    <span class="vg-contact-action-icon" aria-hidden="true">✆</span>
-    <span>WhatsApp</span>
-  </a>
+<div id="vg-contact-actions" class="vg-contact-actions" aria-label="Business contact and social links">
+{''.join(actions)}
 </div>
 """
     contact_styles = """
 <style id="vg-contact-actions-styles">
-  *, *::before, *::after { box-sizing: border-box; }
-  html { width: 100%; max-width: 100%; overflow-x: clip; scroll-behavior: smooth; }
-  body { max-width: 100%; overflow-x: clip; }
-  img, video, iframe, svg { max-width: 100%; }
   #vg-contact-actions.vg-contact-actions {
     position: fixed;
     z-index: 2147483000;
@@ -1410,6 +1472,7 @@ def _inject_contact_actions(html_document: str, business: dict) -> str:
     bottom: max(22px, env(safe-area-inset-bottom));
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 10px;
     max-width: calc(100vw - 32px);
     font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -1444,34 +1507,74 @@ def _inject_contact_actions(html_document: str, business: dict) -> str:
   }
   #vg-contact-actions .vg-contact-call { background: #172033; }
   #vg-contact-actions .vg-contact-whatsapp { background: #16834a; }
-  #vg-contact-actions .vg-contact-action-icon { font-size: 17px; line-height: 1; }
+  #vg-contact-actions .vg-contact-instagram { background: #C13584; }
+  #vg-contact-actions .vg-contact-facebook { background: #1877F2; }
+  #vg-contact-actions .vg-contact-action-icon { width: 19px; height: 19px; font-size: 18px; line-height: 1; }
+  #vg-contact-actions .vg-social-svg { display: block; flex: 0 0 19px; }
+  #vg-contact-actions .vg-contact-social {
+    width: 48px;
+    min-width: 48px;
+    padding: 0;
+    border-radius: 50%;
+  }
   @media (max-width: 640px) {
-    body { padding-bottom: calc(82px + env(safe-area-inset-bottom)) !important; }
+    body { padding-bottom: calc(64px + env(safe-area-inset-bottom)) !important; }
     #vg-contact-actions.vg-contact-actions {
-      right: 0;
-      bottom: 0;
-      left: 0;
-      width: 100%;
-      max-width: none;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: 10px;
-      padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-      background: rgba(255,255,255,.96);
-      border-top: 1px solid rgba(15,23,42,.10);
-      box-shadow: 0 -6px 24px rgba(15,23,42,.08);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      left: 50%;
+      right: auto;
+      bottom: max(12px, env(safe-area-inset-bottom));
+      width: max-content;
+      max-width: calc(100vw - 24px);
+      display: flex;
+      flex-flow: row nowrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 0;
+      margin: 0;
+      transform: translateX(-50%);
+      white-space: nowrap;
+      background: transparent;
+      border: 0;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
     }
+    /* Four consistent icon-only controls: compact, aligned, and no wrapping. */
     #vg-contact-actions .vg-contact-action {
-      width: 100%;
-      min-width: 0;
-      min-height: 48px;
-      padding: 12px 8px;
-      border-radius: 13px;
-      font-size: 14px;
-      gap: 7px;
+      box-sizing: border-box;
+      flex: 0 0 42px;
+      width: 42px;
+      min-width: 42px;
+      max-width: 42px;
+      height: 42px;
+      min-height: 42px;
+      padding: 0;
+      border-radius: 50%;
+      gap: 0;
+      font-size: 0;
+      line-height: 1;
+      box-shadow: 0 4px 12px rgba(15,23,42,.16);
     }
+    #vg-contact-actions .vg-contact-action-label { display: none !important; }
+    #vg-contact-actions .vg-contact-action-icon {
+      display: block;
+      flex: 0 0 19px;
+      width: 19px;
+      height: 19px;
+      font-size: 19px;
+      line-height: 1;
+    }
+    #vg-contact-actions .vg-contact-social {
+      flex: 0 0 42px;
+      width: 42px;
+      min-width: 42px;
+      max-width: 42px;
+      height: 42px;
+      min-height: 42px;
+      padding: 0;
+    }
+    #vg-contact-actions .vg-social-svg { flex-basis: 19px; width: 19px; height: 19px; }
   }
   @media (prefers-reduced-motion: reduce) {
     html { scroll-behavior: auto; }
@@ -1502,7 +1605,6 @@ def _inject_contact_actions(html_document: str, business: dict) -> str:
         html_document += contact_markup
 
     return html_document
-
 
 
 
@@ -1599,9 +1701,9 @@ product, treatment, food, or service-detail imagery where relevant. Do not use
 one generic stock image as the entire visual identity. Never invent image URLs.
 
 CONTACT CONVERSION REQUIREMENTS
-The backend injects Call Now and WhatsApp controls using the saved business
-phone number. Do not invent contact details. Reserve enough space so these
-controls do not obscure the showcase.
+The backend injects the official Call Now, WhatsApp, Instagram, and Facebook
+controls separately. Do not generate any duplicate phone or social CTA buttons.
+Do not invent contact details. Keep page content clear of the fixed contact bar.
 
 Return ONLY a complete HTML document. Prioritize mobile first and ensure the
 facility, service, menu, product, package, and rate content remains easy to scan.
