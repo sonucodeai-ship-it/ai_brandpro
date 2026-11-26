@@ -29,6 +29,7 @@ function QueryMaker() {
    * {
    *   generatedQuestions: [...],
    *   questionCount: 6,
+   *   language: "Hindi",
    *   dashboardId: 123,
    *   dashboard: {...}
    * }
@@ -64,6 +65,12 @@ function QueryMaker() {
 
   const [dashboard, setDashboard] = useState(
     routeState.dashboard || null
+  );
+
+  const [questionnaireLanguage, setQuestionnaireLanguage] = useState(
+    routeState.language ||
+      routeState.dashboard?.language ||
+      "English"
   );
 
   const [questions, setQuestions] = useState([]);
@@ -215,6 +222,9 @@ function QueryMaker() {
     }
 
     setDashboard(data.dashboard);
+    setQuestionnaireLanguage(
+      routeState.language || data.dashboard?.language || "English"
+    );
 
     return data.dashboard;
   };
@@ -302,6 +312,7 @@ function QueryMaker() {
           body: JSON.stringify({
             dashboard_id: Number(dashboardId),
             question_count: safeCount,
+            language: questionnaireLanguage,
           }),
         }
       );

@@ -39,6 +39,7 @@ def _get_owned_dashboard(cursor, dashboard_id: int, user_id: int):
             d.public_url_id,
             d.business_id,
             d.dashboard_name,
+            d.language,
             d.created_at,
             d.updated_at,
             b.business_name,
@@ -102,6 +103,7 @@ def list_dashboards(
                 d.user_id,
                 d.business_id,
                 d.dashboard_name,
+                d.language,
                 d.created_at,
                 d.updated_at,
                 (
@@ -171,6 +173,13 @@ def create_dashboard(
     user_id: int = Depends(get_current_user_id),
 ):
     dashboard_name = str(payload.get("dashboard_name", "")).strip()
+    language = str(payload.get("language") or "English").strip()
+
+    if not language or len(language) > 60:
+        raise HTTPException(
+            status_code=400,
+            detail="Language must be between 1 and 60 characters.",
+        )
 
     if len(dashboard_name) < 2 or len(dashboard_name) > 150:
         raise HTTPException(
@@ -219,15 +228,17 @@ def create_dashboard(
                 public_url_id,
                 user_id,
                 business_id,
-                dashboard_name
+                dashboard_name,
+                language
             )
-            VALUES (%s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s)
             """,
             (
                 public_url_id,
                 user_id,
                 business["business_id"],
                 dashboard_name,
+                language,
             ),
         )
 
@@ -289,6 +300,7 @@ def get_public_dashboard(public_url_id: str):
                 d.public_url_id,
                 d.business_id,
                 d.dashboard_name,
+                d.language,
                 d.created_at,
                 b.business_name,
                 b.business_type,

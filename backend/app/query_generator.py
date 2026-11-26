@@ -13,6 +13,8 @@ QUERY_GENERATION_PROMPT = """
 You create high-quality customer feedback questionnaires.
 
 Generate exactly {question_count} questions for the business described by the user.
+Write every question and every answer option in this language: {language}.
+Do not mix languages unless a proper noun or business name must remain unchanged.
 Each question MUST have between 4 and 20 distinct, non-empty answer options.
 The minimum of 4 options is mandatory for EVERY question. Do not return fewer than 4.
 Do not create extra questions. Vary the number of options where it is useful; never
@@ -133,10 +135,15 @@ def generate_questions(
     question_count: int = 4,
     owner_name: str | None = None,
     staff_members: list[dict[str, str]] | None = None,
+    language: str = "English",
 ) -> list[dict[str, Any]]:
     """Generate a business-specific questionnaire; ai_management owns response retries."""
     if not 2 <= question_count <= 8:
         raise ValueError("Question count must be between 2 and 8.")
+
+    language = str(language or "English").strip()
+    if not language or len(language) > 60:
+        raise ValueError("Language must be between 1 and 60 characters.")
 
     staff_members = staff_members or []
     staff_context = "\\n".join(
@@ -156,9 +163,13 @@ Business profile:
 {staff_context}
 
 Create the customer questionnaire using only the information above.
+Required questionnaire language: {language}
 """
 
-    system_prompt = QUERY_GENERATION_PROMPT.format(question_count=question_count)
+    system_prompt = QUERY_GENERATION_PROMPT.format(
+        question_count=question_count,
+        language=language,
+    )
 
     raw_output = generate_ai_text(
         user_input,
@@ -172,7 +183,8 @@ Create the customer questionnaire using only the information above.
         response_retry_instruction=(
             f"Return exactly {question_count} questions. Every question must contain "
             f"at least {MIN_OPTIONS} distinct, non-empty options and no more than "
-            f"{MAX_OPTIONS}. Do not invent business facts or people. Return valid JSON only."
+            f"{MAX_OPTIONS}. Write all question and option text in {language}. "
+            f"Do not invent business facts or people. Return valid JSON only."
         ),
     )
 

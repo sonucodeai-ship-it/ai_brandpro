@@ -19,6 +19,7 @@ def _get_owned_dashboard(cursor, dashboard_id: int, user_id: int):
             d.user_id,
             d.business_id,
             d.dashboard_name,
+            d.language,
             d.created_at,
             b.business_name,
             b.business_type,
@@ -69,6 +70,7 @@ def generate_query_questions(
             detail="A valid dashboard_id is required.",
         )
 
+    requested_language = str(payload.get("language") or "").strip()
     question_count = payload.get("question_count", 4)
 
     try:
@@ -142,6 +144,13 @@ def generate_query_questions(
         owner_row = cursor.fetchone() or {}
         owner_name = str(owner_row.get("owner_name") or "").strip()
 
+        language = requested_language or str(dashboard.get("language") or "English")
+        if not language or len(language) > 60:
+            raise HTTPException(
+                status_code=400,
+                detail="Language must be between 1 and 60 characters.",
+            )
+
         questions = generate_questions(
             business_name=dashboard["business_name"],
             business_type=dashboard["business_type"],
@@ -150,11 +159,13 @@ def generate_query_questions(
             owner_name=owner_name,
             staff_members=staff_members,
             question_count=question_count,
+            language=language,
         )
 
         return {
             "success": True,
             "dashboard_id": dashboard_id,
+            "language": language,
             "questions": questions,
         }
 

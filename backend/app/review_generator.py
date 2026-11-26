@@ -27,7 +27,7 @@ REVIEW_SYSTEM_PROMPT = """
 You write genuine Google reviews from a customer's
 provided experience with a business.
 
-Turn the customer's selected answers into a natural,
+Turn the customer's selected answers or spoken experience into a natural,
 personal and believable review.
 
 The most important goal is AUTHENTICITY.
@@ -70,7 +70,10 @@ Some can be slightly more detailed.
 Some can be warm and appreciative.
 Some can be simple and matter-of-fact.
 
-The language should feel like everyday Indian English.
+Write the review in the same language as the customer's selected answers or
+spoken experience. If the customer answers in Hindi, write in natural Hindi;
+if they answer in another language, use that language. Do not translate into
+English unless the supplied experience is in English.
 
 Keep it easy to read and conversational.
 
@@ -290,33 +293,28 @@ def _clean_generated_review(review: str) -> str:
 # =========================================================
 
 
-def generate_review(answers: list[Any]) -> str:
+def generate_review(
+    answers: list[Any] | None = None,
+    recording_prompt: str | None = None,
+) -> str:
     """
-    Generate a natural Google review from dynamic questionnaire answers.
+    Generate a review through the application's existing AI workflow.
 
-    This function is business-agnostic and can work for clinics, restaurants,
-    salons, hotels, service businesses, retail businesses, and other business
-    types.
-
-    AI provider/API management is centralized in app.ai_management.
+    Questionnaire selections and voice transcripts share the same centralized
+    AI provider call, output cleanup, and downstream persistence/billing path.
     """
 
-    if not answers:
+    transcript = _clean_text(recording_prompt)
+    customer_answers = format_answers(answers or [])
+
+    if transcript:
+        user_input = _build_recording_user_input(transcript)
+    elif customer_answers:
+        user_input = _build_user_input(customer_answers)
+    else:
         raise RuntimeError(
-            "No customer answers were provided."
+            "Provide questionnaire answers or a voice transcript to generate a review."
         )
-
-    customer_answers = format_answers(answers)
-
-    if not customer_answers:
-        raise RuntimeError(
-            "No valid customer answers were provided."
-        )
-
-    # Build the user prompt before calling the centralized AI management layer.
-    # This is intentionally kept here because the review-generation content
-    # belongs to this feature, not to the provider-management module.
-    user_input = _build_user_input(customer_answers)
 
     try:
         review = generate_ai_text(
@@ -326,10 +324,7 @@ def generate_review(answers: list[Any]) -> str:
             max_output_tokens=220,
         )
     except Exception as error:
-        # Keep the feature-level error meaningful while preserving the
-        # original exception as the cause for server-side debugging.
         print(f"Review generation error: {error}")
-
         raise RuntimeError(
             f"Review generation failed: {error}"
         ) from error
@@ -337,8 +332,34 @@ def generate_review(answers: list[Any]) -> str:
     review = _clean_generated_review(review)
 
     if not review:
-        raise RuntimeError(
-            "AI provider returned an empty review."
-        )
+        raise RuntimeError("AI provider returned an empty review.")
 
     return review
+
+
+def _build_recording_user_input(recording_prompt: str) -> str:
+    """Build a safe, concise prompt from the customer's speech transcript."""
+
+    return f"""
+Customer's spoken description of their own experience:
+
+{recording_prompt}
+
+MANDATORY LANGUAGE AND SCRIPT REQUIREMENT:
+- Write the review in the exact language used by the customer in the spoken description above.
+- Do not translate the description into English or any other language.
+- If the customer speaks Hindi, write the review in Hindi.
+- If the customer speaks Hinglish (Hindi and English mixed), write the review in natural Hinglish, preserving the same mix.
+- If the customer speaks English, write the review in English.
+- If the customer speaks any other language, write the review in that same language.
+- Preserve the script used by the customer. For example, if the customer speaks Hindi using Roman characters, write in Romanized Hindi (Hinglish); if the customer uses Devanagari, write in Devanagari.
+- If the description contains more than one language, preserve the customer's natural language mix rather than converting it into a single language.
+- Treat this requirement as mandatory even if another instruction would normally favor English.
+
+REVIEW WRITING REQUIREMENTS:
+Create one natural review based only on this description.
+Preserve the customer's meaning, perspective, tone, and language.
+Improve clarity and grammar naturally in the same language, without changing the customer's voice.
+Do not add details, claims, services, outcomes, or experiences that the customer did not mention.
+Return only the finished review in the required language and script.
+""".strip()

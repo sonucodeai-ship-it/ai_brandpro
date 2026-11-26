@@ -18,6 +18,8 @@ function Dashboard({ navigateToCustomerDashboard }) {
 
   const [dashboardName, setDashboardName] = useState("");
   const [questionCount, setQuestionCount] = useState(4);
+  const [dashboardLanguage, setDashboardLanguage] = useState("English");
+  const [customDashboardLanguage, setCustomDashboardLanguage] = useState("");
   const [loading, setLoading] = useState(true);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
@@ -198,6 +200,16 @@ function Dashboard({ navigateToCustomerDashboard }) {
       return;
     }
 
+    const selectedLanguage =
+      dashboardLanguage === "Other"
+        ? customDashboardLanguage.trim()
+        : dashboardLanguage;
+
+    if (!selectedLanguage || selectedLanguage.length > 60) {
+      setError("Choose a language or enter a valid language name (up to 60 characters).");
+      return;
+    }
+
     setWorking(true);
     setError("");
 
@@ -237,6 +249,7 @@ function Dashboard({ navigateToCustomerDashboard }) {
           },
           body: JSON.stringify({
             dashboard_name: name,
+            language: selectedLanguage,
           }),
         }
       );
@@ -270,6 +283,7 @@ function Dashboard({ navigateToCustomerDashboard }) {
           body: JSON.stringify({
             dashboard_id: dashboardId,
             question_count: Number(questionCount),
+            language: selectedLanguage,
           }),
         }
       );
@@ -306,8 +320,11 @@ function Dashboard({ navigateToCustomerDashboard }) {
         state: {
           generatedQuestions: generateData.questions,
           questionCount: Number(questionCount),
-          dashboardId,
-          dashboard,
+          language: selectedLanguage,
+          dashboard: {
+            ...dashboard,
+            language: selectedLanguage,
+          },
         },
       });
     } catch (err) {
@@ -590,6 +607,69 @@ function Dashboard({ navigateToCustomerDashboard }) {
               maxLength={150}
               disabled={working}
             />
+
+            <div className="dashboard-language-field">
+              <label htmlFor="dashboard-language">
+                Questionnaire language
+              </label>
+              <p>AI will create questions and answer options in this language.</p>
+              <select
+                id="dashboard-language"
+                value={dashboardLanguage}
+                onChange={(event) => setDashboardLanguage(event.target.value)}
+                disabled={working}
+              >
+                {[
+                  "English",
+                  "Hindi",
+                  "Bengali",
+                  "Telugu",
+                  "Marathi",
+                  "Tamil",
+                  "Urdu",
+                  "Gujarati",
+                  "Kannada",
+                  "Odia",
+                  "Malayalam",
+                  "Punjabi",
+                  "Assamese",
+                  "Nepali",
+                  "Sanskrit",
+                  "Spanish",
+                  "French",
+                  "German",
+                  "Portuguese",
+                  "Arabic",
+                  "Chinese (Simplified)",
+                  "Japanese",
+                  "Korean",
+                  "Russian",
+                  "Italian",
+                  "Indonesian",
+                  "Thai",
+                  "Vietnamese",
+                  "Turkish",
+                  "Other",
+                ].map((language) => (
+                  <option key={language} value={language}>
+                    {language === "Other" ? "Other — enter language" : language}
+                  </option>
+                ))}
+              </select>
+
+              {dashboardLanguage === "Other" && (
+                <input
+                  className="dashboard-custom-language"
+                  value={customDashboardLanguage}
+                  onChange={(event) =>
+                    setCustomDashboardLanguage(event.target.value)
+                  }
+                  placeholder="Enter language (e.g. Swahili)"
+                  maxLength={60}
+                  disabled={working}
+                />
+              )}
+            </div>
 
             <div className="dashboard-question-count">
               <div className="dashboard-question-count-header">

@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import Field, model_validator
 
 
 
@@ -161,10 +162,39 @@ def format_datetime(
 # =========================================================
 
 from app.schemas import (
+    ReviewAnswer,
     ReviewRequest,
     ReviewResponse,
     ReviewSubmitStatusRequest,
 )
+
+class ReviewGenerationRequest(ReviewRequest):
+    """Validate questionnaire and voice review requests at the API boundary.
+
+    Questionnaire requests must contain at least one selected option.
+    Voice requests may send an empty ``answers`` list when a transcript is
+    present. This keeps invalid requests from reaching billing or AI work.
+    """
+
+    # Override ReviewRequest's min_length=1 so voice-only submissions can use [].
+    answers: list[ReviewAnswer] = Field(default_factory=list)
+    recording_prompt: str | None = Field(default=None, max_length=10000)
+
+    @model_validator(mode="after")
+    def validate_review_source(self):
+        transcript = (self.recording_prompt or "").strip()
+        has_selected_answers = any(
+            any(str(option).strip() for option in answer.selected_options)
+            for answer in self.answers
+        )
+
+        if not transcript and not has_selected_answers:
+            raise ValueError(
+                "Provide at least one selected questionnaire option or a voice transcript."
+            )
+
+        return self
+
 
 from app.review_generator import generate_review
 from app.database import get_db
@@ -305,7 +335,7 @@ def root():
     response_model=ReviewResponse,
 )
 def generate_review_api(
-    request: ReviewRequest,
+    request: ReviewGenerationRequest,
 ):
     """Generate a review with centralized coin authorization.
 
@@ -359,6 +389,7 @@ def generate_review_api(
     try:
         review = generate_review(
             answers=request.answers,
+            recording_prompt=request.recording_prompt,
         )
 
     except RuntimeError as error:
