@@ -25,6 +25,9 @@ function AppBar() {
   const [coinManagement, setCoinManagement] = useState(null);
   const [coinManagementLoading, setCoinManagementLoading] = useState(false);
   const [subscriptionPurchasing, setSubscriptionPurchasing] = useState(false);
+  const [rechargePackages, setRechargePackages] = useState([]);
+  const [rechargeLoading, setRechargeLoading] = useState(false);
+  const [rechargePurchasing, setRechargePurchasing] = useState("");
   const [coinMessage, setCoinMessage] = useState("");
   const [coinError, setCoinError] = useState("");
   const [transactionsVisible, setTransactionsVisible] = useState(false);
@@ -138,6 +141,7 @@ function AppBar() {
 
     try {
       setCoinManagementLoading(true);
+      setRechargeLoading(true);
       setCoinError("");
 
       const response = await fetch(
@@ -155,11 +159,23 @@ function AppBar() {
 
       setCoinManagement(data);
       setCoinBalance(Number(data.coin_balance ?? 0));
+
+      // Package prices and coin quantities are supplied by the backend.
+      const packageResponse = await fetch(
+        `${import.meta.env.VITE_API_BASE_URL}/api/coins/recharge/packages`,
+        { method: "GET", headers: { Authorization: `Bearer ${token}` } }
+      );
+      const packageData = await packageResponse.json().catch(() => ({}));
+      if (!packageResponse.ok) {
+        throw new Error(packageData.detail || "Unable to load recharge packages.");
+      }
+      setRechargePackages(Array.isArray(packageData.packages) ? packageData.packages : []);
     } catch (error) {
       console.error("Coin management loading failed:", error);
       setCoinError(error.message || "Unable to load coin management.");
     } finally {
       setCoinManagementLoading(false);
+      setRechargeLoading(false);
     }
   };
 
@@ -276,6 +292,141 @@ function AppBar() {
       setCoinError(error.message || "Unable to activate membership.");
     } finally {
       setSubscriptionPurchasing(false);
+    }
+  };
+
+  const ensureRazorpayCheckout = () => {
+    if (window.Razorpay) return Promise.resolve(true);
+
+    return new Promise((resolve, reject) => {
+      const existingScript = document.querySelector(
+        'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
+      );
+      if (existingScript) {
+        existingScript.addEventListener("load", () => resolve(true), { once: true });
+        existingScript.addEventListener("error", () => reject(new Error("Unable to load Razorpay Checkout.")), { once: true });
+        return;
+      }
+
+      const script = document.createElement("script");
+      script.src = "https://checkout.razorpay.com/v1/checkout.js";
+      script.async = true;
+      script.onload = () => resolve(true);
+      script.onerror = () => reject(new Error("Unable to load Razorpay Checkout."));
+      document.body.appendChild(script);
+    });
+  };
+
+  const purchaseCoinPackage = async (packageCode) => {
+    const token = localStorage.getItem("access_token");
+    if (!token) {
+      navigate("/login", { replace: true });
+      return;
+    }
+
+    if (rechargePurchasing) return;
+    setRechargePurchasing(packageCode);
+    setCoinError("");
+    setCoinMessage("");
+
+    try {
+      const orderResponse = await fetch(
+        `${import.meta.env.VITE_API_BASE_URL}/api/coins/recharge/create-order`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ package_code: packageCode }),
+        }
+      );
+      const orderData = await orderResponse.json().catch(() => ({}));
+      if (!orderResponse.ok) {
+        throw new Error(orderData.detail || "Unable to start coin recharge.");
+      }
+
+      await ensureRazorpayCheckout();
+      const checkout = new window.Razorpay({
+        key: orderData.razorpay_key_id,
+        amount: orderData.amount,
+        currency: orderData.currency || "INR",
+        name: "AI Brand Plus",
+        description: `${orderData.package?.total_coins || ""} coins wallet recharge`,
+        order_id: orderData.razorpay_order_id,
+        image: "https://aibrandplus.com/favicon.ico",
+        notes: { recharge_order_id: String(orderData.recharge_order_id) },
+        theme: { color: "#5145f5" },
+        handler: async (paymentResponse) => {
+          try {
+            const verifyResponse = await fetch(
+              `${import.meta.env.VITE_API_BASE_URL}/api/coins/recharge/verify`,
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify(paymentResponse),
+              }
+            );
+            const verifyData = await verifyResponse.json().catch(() => ({}));
+            if (!verifyResponse.ok) {
+              throw new Error(verifyData.detail || "Payment verification is pending. Please refresh your balance shortly.");
+            }
+
+            if (verifyData.credited) {
+              setCoinBalance(Number(verifyData.coin_balance ?? 0));
+              setCoinMessage(`Payment successful. ${Number(verifyData.coins_added || 0).toLocaleString("en-IN")} coins added to your wallet.`);
+            } else {
+              // Payment may be authorized before the capture webhook arrives.
+              // Poll briefly so the wallet refreshes automatically after capture.
+              let latestStatus = verifyData;
+              for (let attempt = 0; attempt < 5 && !latestStatus.credited; attempt += 1) {
+                await new Promise((resolve) => window.setTimeout(resolve, 2000));
+                const statusResponse = await fetch(
+                  `${import.meta.env.VITE_API_BASE_URL}/api/coins/recharge/status/${encodeURIComponent(orderData.razorpay_order_id)}`,
+                  { method: "GET", headers: { Authorization: `Bearer ${token}` } }
+                );
+                const statusData = await statusResponse.json().catch(() => ({}));
+                if (statusResponse.ok) latestStatus = statusData;
+                if (latestStatus.status === "failed") break;
+              }
+
+              if (latestStatus.credited) {
+                setCoinBalance(Number(latestStatus.coin_balance ?? 0));
+                setCoinMessage(`Payment successful. ${Number(latestStatus.coins_added || 0).toLocaleString("en-IN")} coins added to your wallet.`);
+              } else {
+                setCoinMessage(latestStatus.status === "failed"
+                  ? "Payment failed. No coins were added to your wallet."
+                  : "Payment received. Razorpay is confirming capture; your wallet will update automatically when confirmation arrives.");
+              }
+            }
+            await loadCoinManagement();
+            if (transactionsVisible) await loadCoinTransactions({ reset: true });
+          } catch (error) {
+            console.error("Coin recharge verification failed:", error);
+            setCoinError(error.message || "Payment status is being confirmed. Please refresh shortly.");
+          } finally {
+            setRechargePurchasing("");
+          }
+        },
+        modal: {
+          ondismiss: () => setRechargePurchasing(""),
+          confirm_close: true,
+        },
+      });
+
+      checkout.on("payment.failed", (failure) => {
+        const description = failure?.error?.description;
+        setCoinError(description || "Payment failed. No coins were added to your wallet.");
+        setRechargePurchasing("");
+      });
+      checkout.open();
+    } catch (error) {
+      console.error("Coin recharge initiation failed:", error);
+      setCoinError(error.message || "Unable to start coin recharge.");
+      setRechargePurchasing("");
     }
   };
 
@@ -400,10 +551,43 @@ function AppBar() {
                   <div className="app-bar-coin-loading">Loading coin management...</div>
                 ) : (
                   <>
+                    <div className="app-bar-coin-section app-bar-recharge-section">
+                      <div className="app-bar-coin-section-title">Add coins to your wallet</div>
+                      <p className="app-bar-recharge-caption">Secure payment powered by Razorpay</p>
+                      {rechargeLoading ? (
+                        <div className="app-bar-coin-loading">Loading recharge packages...</div>
+                      ) : (
+                        <div className="app-bar-recharge-packages">
+                          {rechargePackages.map((item) => (
+                            <div className={`app-bar-recharge-card ${item.bonus_coins ? "featured" : ""}`} key={item.package_code}>
+                              <div className="app-bar-recharge-card-copy">
+                                <strong>{item.name}</strong>
+                                <span>{Number(item.total_coins).toLocaleString("en-IN")} coins</span>
+                                {Number(item.bonus_coins) > 0 && (
+                                  <small>Includes {Number(item.bonus_coins).toLocaleString("en-IN")} bonus coins</small>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                className="app-bar-recharge-button"
+                                onClick={() => purchaseCoinPackage(item.package_code)}
+                                disabled={Boolean(rechargePurchasing) || coinManagementLoading}
+                              >
+                                {rechargePurchasing === item.package_code
+                                  ? "Opening..."
+                                  : `₹${(Number(item.amount_paise) / 100).toLocaleString("en-IN")}`}
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <p className="app-bar-recharge-footnote">Coins are added only after payment is verified and captured.</p>
+                    </div>
+
                     <div className="app-bar-coin-section">
                       <div className="app-bar-coin-section-title">Pay as you use</div>
                       <div className="app-bar-coin-rule"><span>Review generated</span><strong>−1 coin</strong></div>
-                      <div className="app-bar-coin-rule"><span>Website published</span><strong>−20 coins</strong></div>
+                      <div className="app-bar-coin-rule"><span>Website published</span><strong>−49 coins</strong></div>
                     </div>
 
                     <div className="app-bar-coin-section">

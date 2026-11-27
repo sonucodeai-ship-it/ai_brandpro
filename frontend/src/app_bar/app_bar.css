@@ -932,3 +932,29 @@
   margin-top: 8px;
   text-align: center;
 }
+
+
+/* Razorpay coin recharge cards */
+.app-bar-recharge-caption {
+  margin: -2px 0 8px;
+  color: #98a2b3;
+  font: 500 9px/1.4 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.app-bar-recharge-packages { display: grid; gap: 7px; }
+.app-bar-recharge-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px; border: 1px solid #e7e9ee; border-radius: 10px; background: #fff;
+}
+.app-bar-recharge-card.featured { border-color: #c9c4ff; background: #faf9ff; }
+.app-bar-recharge-card-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.app-bar-recharge-card-copy strong { color: #101828; font: 750 11px/1.3 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.app-bar-recharge-card-copy span { color: #344054; font: 650 10px/1.3 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.app-bar-recharge-card-copy small { color: #5141dc; font: 600 9px/1.3 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+.app-bar-recharge-button {
+  flex: 0 0 auto; min-width: 66px; min-height: 31px; padding: 0 10px;
+  border: 0; border-radius: 8px; color: #fff; background: #5145f5;
+  cursor: pointer; font: 700 10px/1 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+.app-bar-recharge-button:hover:not(:disabled) { background: #4035d9; }
+.app-bar-recharge-button:disabled { opacity: .55; cursor: wait; }
+.app-bar-recharge-footnote { margin: 8px 0 0; color: #98a2b3; font: 500 9px/1.4 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }

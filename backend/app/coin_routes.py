@@ -54,8 +54,8 @@ COIN_TRANSACTION_RULES = {
         "rule_no": 2,
         "code": "website_published",
         "name": "Website published",
-        "description": "Every successfully published website version deducts 20 coins.",
-        "coins": 20,
+        "description": "Every successfully published website version deducts 49 coins.",
+        "coins": 49,
         "type": "usage",
     },
 
@@ -86,6 +86,16 @@ COIN_TRANSACTION_RULES = {
         "type": "subscription",
         "duration_days": 365,
         "included_usage_rules": [1, 2],
+    },
+    # Wallet recharge is a credit transaction, not a usage rule.
+    # It is applied only by the verified Razorpay recharge workflow.
+    5: {
+        "rule_no": 5,
+        "code": "coin_recharge",
+        "name": "Coin wallet recharge",
+        "description": "Coins added through a successful Razorpay wallet recharge.",
+        "coins": 0,
+        "type": "credit",
     },
 }
 

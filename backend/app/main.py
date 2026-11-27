@@ -212,6 +212,7 @@ from app.dashboard_routes import router as dashboard_router
 from app.ai_review_reply.router import router as ai_review_reply_router
 from app.your_websie_backend.router import router as your_website_router
 from app.coin_routes import router as coin_router
+from app.coin_recharge_routes import router as coin_recharge_router
 from app.qr_backend.routes import router as qr_router
 
 # Admin router
@@ -270,6 +271,7 @@ app.include_router(ai_review_reply_router)
 
 app.include_router(your_website_router)
 app.include_router(coin_router)
+app.include_router(coin_recharge_router)
 app.include_router(qr_router)
 
 
