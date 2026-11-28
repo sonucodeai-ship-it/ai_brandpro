@@ -1,9 +1,8 @@
-"""Deterministic reference-matched QR poster generator.
+"""Deterministic, application-owned QR poster generator.
 
-AI is used only for short, factual business microcopy. The HTML/CSS composition is
-owned by the application so that every generated poster follows the supplied
-purple/lilac/yellow, left-copy + large-phone reference consistently.
-The genuine QR image is injected by the frontend into data-qr-code-slot.
+The poster composition, copy, colours, and CSS are hardcoded in this module.
+No AI, external text-generation service, or model output is used. The frontend
+injects the genuine QR image into the single trusted data-qr-code-slot.
 """
 from __future__ import annotations
 
@@ -14,80 +13,18 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.ai_management import generate_ai_text
-
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 def _clean(value: Any, limit: int, fallback: str = "") -> str:
+    """Normalize and bound business-provided text before rendering."""
     text = re.sub(r"\s+", " ", str(value or "")).strip()
     return text[:limit] if text else fallback
 
 
 def _e(value: Any, limit: int, fallback: str = "") -> str:
+    """HTML-escape all business-provided values inserted into the template."""
     return html.escape(_clean(value, limit, fallback), quote=True)
-
-
-def _json_from_ai(raw: Any) -> dict:
-    if not isinstance(raw, str):
-        raise ValueError("AI copy response must be text.")
-    text = raw.strip().lstrip("\ufeff")
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I)
-    start = text.find("{")
-    if start < 0:
-        raise ValueError("AI copy response did not contain JSON.")
-    result, _ = json.JSONDecoder().raw_decode(text[start:])
-    if not isinstance(result, dict):
-        raise ValueError("AI copy response must be a JSON object.")
-    return result
-
-
-def _copy_prompt(
-    business_name: str,
-    business_type: str | None,
-    qr_name: str | None,
-    dashboard_name: str | None,
-    about_business: str | None,
-    year_established: int | None,
-) -> str:
-    """Prompt AI for concise copy only; never ask it to design the layout."""
-    return f"""
-You are a premium brand copywriter writing microcopy for a QR scanner poster.
-Do NOT design HTML, CSS, layout, colours, images, icons or a phone. The application
-renders a fixed reference-matched template. Your only task is to provide very short
-business-specific text that fits the exact fields below.
-
-REFERENCE LAYOUT:
-- compact top navigation: Home | About us | Service | Contact
-- left panel: business name, large heading 'QR CODE', subtitle 'VERIFICATION',
-  2 short tiny supporting lines and a yellow 'Read more' style CTA
-- right panel: a large smartphone with the actual QR inside its screen
-
-BUSINESS FACTS (the only source of facts; do not infer or invent):
-Business name: {business_name}
-Business category: {business_type or 'Not supplied'}
-QR name/purpose: {qr_name or 'Not supplied'}
-Destination/dashboard: {dashboard_name or 'Not supplied'}
-Description: {about_business or 'Not supplied'}
-Established year: {year_established or 'Not supplied'}
-
-Return ONLY valid JSON with exactly these keys:
-{{
-  "headline": "QR CODE",
-  "subtitle": "VERIFICATION",
-  "description_line_1": "maximum 52 characters",
-  "description_line_2": "maximum 52 characters",
-  "cta": "Read more"
-}}
-
-Rules:
-- Keep headline exactly 'QR CODE' and subtitle exactly 'VERIFICATION'.
-- Keep CTA exactly 'Read more'.
-- Description lines must be concise, plain, factual, and suitable for a small poster.
-- If no usable description is supplied, use neutral scan guidance, not invented claims.
-- Never invent address, phone, opening hours, prices, services, awards, ratings or guarantees.
-- Do not repeat the business name in the description lines.
-"""
 
 
 def _get_microcopy(
@@ -98,44 +35,24 @@ def _get_microcopy(
     about_business: str | None,
     year_established: int | None,
 ) -> dict[str, str]:
-    fallback = {
-        "headline": "QR CODE",
-        "subtitle": "VERIFICATION",
-        "description_line_1": "Scan to explore {purpose}.",
-        "description_line_2": "Quick access from your phone.",
-        "cta": "Read more",
-    }
+    """Return fixed, deterministic poster copy; this function never calls AI."""
     purpose = _clean(qr_name or dashboard_name, 34, "our business")
-    fallback["description_line_1"] = f"Scan to explore {purpose}."
-    try:
-        raw = generate_ai_text(
-            prompt=_copy_prompt(
-                business_name, business_type, qr_name, dashboard_name,
-                about_business, year_established,
-            ),
-            temperature=0.25,
-            max_output_tokens=350,
-        )
-        copy = _json_from_ai(raw)
-        line1 = _clean(copy.get("description_line_1"), 52, fallback["description_line_1"])
-        line2 = _clean(copy.get("description_line_2"), 52, fallback["description_line_2"])
-        return {
-            "headline": "QR CODE",
-            "subtitle": "VERIFICATION",
-            "description_line_1": line1,
-            "description_line_2": line2,
-            "cta": "Read more",
-        }
-    except Exception as exc:
-        print(f"QR poster copy generation failed; using safe fallback: {type(exc).__name__}: {exc}")
-        return fallback
+    return {
+        "headline": "QR CODE",
+        "subtitle": "SCAN TO CONNECT",
+        "description_line_1": f"Scan to explore {purpose}.",
+        "description_line_2": "Quick access to reviews and our showcase.",
+        "cta": "SCAN NOW",
+    }
 
 
 def _build_reference_html(business_name: str, copy: dict[str, str], business_type: str | None) -> str:
     name = _e(business_name, 80, "Our Business")
     category = _e(business_type, 32, "")
     line1 = _e(copy.get("description_line_1"), 52, "Scan to connect with our business.")
-    line2 = _e(copy.get("description_line_2"), 52, "Quick access from your phone.")
+    line2 = _e(copy.get("description_line_2"), 52, "Quick access to reviews and our showcase.")
+    subtitle = _e(copy.get("subtitle"), 30, "SCAN TO CONNECT")
+    cta = _e(copy.get("cta"), 20, "SCAN NOW")
     category_html = f'<span class="business-category">{category}</span>' if category else ""
     # The abstract mosaic is intentionally decorative and is NOT a QR code.
     return f'''<main class="qr-poster reference-qr-poster">
@@ -149,9 +66,9 @@ def _build_reference_html(business_name: str, copy: dict[str, str], business_typ
   <section class="hero-section">
     <section class="copy-panel">
       <div class="business-lockup"><span class="business-name">{name}</span>{category_html}</div>
-      <div class="copy-heading"><h1>QR CODE</h1><h2>VERIFICATION</h2></div>
+      <div class="copy-heading"><h1>QR CODE</h1><h2>{subtitle}</h2></div>
       <div class="business-copy"><p>{line1}</p><p>{line2}</p></div>
-      <div class="scan-cta"><span>Read more</span></div>
+      <div class="scan-cta"><span>{cta}</span></div>
     </section>
     <section class="phone-stage" aria-label="QR code scanner phone">
       <div class="phone-shell">
@@ -284,11 +201,12 @@ def generate_animated_design(
         "orientation": orientation,
         "html": markup,
         "css": _build_reference_css(),
-        "design_notes": "Fixed reference-matched composition: violet geometric background, sparse left business copy, oversized scanner smartphone on the right, genuine QR injected into phone screen.",
+        "design_notes": "Deterministic application template: violet geometric background, fixed business copy, oversized scanner smartphone, and genuine QR image. No AI is used.",
         "art_direction": json.dumps({
-            "template": "reference_qr_phone_poster_v1",
+            "template": "reference_qr_phone_poster_v2",
             "palette": ["#8B4697", "#C45BC7", "#F5EFF8", "#FFC21A"],
-            "ai_role": "business microcopy only; layout and CSS are deterministic",
+            "generation": "hardcoded_deterministic_template",
+            "ai_used": False,
         }, ensure_ascii=False),
     }
 
@@ -325,7 +243,7 @@ def parse_animated_design(value: Any) -> dict | None:
 
 def validate_animated_design(raw: Any, orientation: str = "landscape", business_name: str | None = None) -> dict:
     if not isinstance(raw, dict):
-        raise ValueError("AI response must be a JSON object.")
+        raise ValueError("Poster design must be a JSON object.")
     if orientation not in {"landscape", "portrait"}:
         raise ValueError("Unsupported poster orientation.")
     markup = str(raw.get("html") or "")
@@ -359,7 +277,11 @@ def sanitize_css(raw: Any) -> str:
 
 
 def decode_animated_design_response(raw: str, orientation: str = "landscape", business_name: str | None = None) -> dict:
-    parsed = _json_from_ai(raw)
+    """Backward-compatible JSON decoder; it does not call or depend on AI."""
+    try:
+        parsed = json.loads(raw)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("Poster design is not valid JSON.") from exc
     return validate_animated_design(parsed, orientation, business_name)
 
 

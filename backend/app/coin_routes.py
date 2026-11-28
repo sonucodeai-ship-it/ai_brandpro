@@ -1,13 +1,9 @@
 from __future__ import annotations
 
-from datetime import timedelta
-
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
-
 from app.auth import get_current_user_id
 from app.database import get_db
-from app.main import now_utc, serialize_datetime
+from app.main import serialize_datetime
 from app.pagination_source import PaginationParams, build_pagination_response
 
 
@@ -24,21 +20,36 @@ router = APIRouter(prefix="/api/coins", tags=["Coins"])
 #   Feature endpoints must NOT calculate coin costs, inspect
 #   memberships, or update wallet tables themselves.
 #
-#   They call authorize_usage(..., rule_no=<number>, phase=...).
-#   This module then owns the complete billing decision:
+#   Usage features call authorize_usage(..., rule_no=<number>, phase=...).
+#   This module owns usage billing decisions:
 #       rule -> entitlement -> wallet -> deduction -> ledger
+#   Paid membership activation is handled by coin_recharge_routes.py.
 #
 # Example:
 #   Review      -> rule_no=1
 #   Website     -> rule_no=2
-#   Membership  -> subscription rule (3, 4, ...)
+#   Membership  -> paid directly through the Razorpay subscription checkout.
 #
-# All billing validation, membership checks, wallet locking,
-# deductions, subscription creation, transaction history, and
-# billing errors are handled here.
+# This module remains the source of truth for usage entitlements and coin
+# deductions. Subscription payments are handled separately and NEVER debit
+# the coin wallet or write a coin transaction.
 # ============================================================
 
 COIN_TRANSACTION_RULES = {
+    # --------------------------------------------------------
+    # System / onboarding credit rules
+    # --------------------------------------------------------
+    # Rule 0 is reserved for the one-time first-save welcome credit.
+    # It is an internal credit operation, never a billable usage rule.
+    0: {
+        "rule_no": 0,
+        "code": "starter_welcome_bonus",
+        "name": "Starter welcome bonus",
+        "description": "One-time 50-coin welcome bonus credited during first-time onboarding.",
+        "coins": 50,
+        "type": "credit",
+    },
+
     # --------------------------------------------------------
     # Usage rules
     # --------------------------------------------------------
@@ -54,8 +65,8 @@ COIN_TRANSACTION_RULES = {
         "rule_no": 2,
         "code": "website_published",
         "name": "Website published",
-        "description": "Every successfully published website version deducts 49 coins.",
-        "coins": 49,
+        "description": "Every successfully published website version deducts 39 coins.",
+        "coins": 39,
         "type": "usage",
     },
 
@@ -64,15 +75,14 @@ COIN_TRANSACTION_RULES = {
     # --------------------------------------------------------
     # Subscription rules
     # --------------------------------------------------------
-    # A subscription rule grants the usage entitlements listed in
-    # `included_usage_rules`. Adding another subscription therefore
-    # does not require another billing function.
+    # A paid subscription grants the usage entitlements listed in
+    # `included_usage_rules`. Its INR price is stored in `price_paise`.
     3: {
         "rule_no": 3,
         "code": "monthly_unlimited",
         "name": "Monthly unlimited membership",
         "description": "Unlimited website generation and review generation for one month.",
-        "coins": 100,
+        "price_paise": 49_900,
         "type": "subscription",
         "duration_days": 30,
         "included_usage_rules": [1, 2],
@@ -82,7 +92,7 @@ COIN_TRANSACTION_RULES = {
         "code": "yearly_unlimited",
         "name": "Yearly unlimited membership",
         "description": "Unlimited website generation and review generation for one year.",
-        "coins": 999,
+        "price_paise": 499_900,
         "type": "subscription",
         "duration_days": 365,
         "included_usage_rules": [1, 2],
@@ -101,14 +111,17 @@ COIN_TRANSACTION_RULES = {
 
 REVIEW_RULE_NO = 1
 WEBSITE_RULE_NO = 2
+STARTER_BONUS_RULE_NO = 0
+# Compatibility only: the earlier generated integration package briefly
+# assigned the same welcome credit to Rule 6. Rule 6 is NOT an active rule.
+LEGACY_STARTER_BONUS_RULE_NO = 6
+LEGACY_STARTER_BONUS_DESCRIPTION = (
+    "One-time 50-coin welcome bonus credited during first-time onboarding."
+)
 DEFAULT_SUBSCRIPTION_RULE_NO = 3
 YEARLY_SUBSCRIPTION_RULE_NO = 4
 # Backward-compatible name for existing imports.
 SUBSCRIPTION_RULE_NO = DEFAULT_SUBSCRIPTION_RULE_NO
-
-
-class SubscriptionPurchaseRequest(BaseModel):
-    rule_no: int = Field(default=SUBSCRIPTION_RULE_NO)
 
 
 # ============================================================
@@ -441,6 +454,136 @@ def _record_coin_transaction(
     return int(cursor.lastrowid)
 
 
+def grant_starter_bonus(user_id: int) -> dict:
+    """Credit the first-save welcome bonus once per user.
+
+    This service is intentionally internal to the backend. The only caller is
+    the authenticated first-save orchestration endpoint, which holds a
+    per-user MySQL named lock while it coordinates onboarding.
+
+    The wallet update and immutable ledger record are committed together,
+    before dashboard/website generation begins. If a later onboarding step
+    fails, a retry sees the existing ledger entry and never credits the bonus
+    a second time.
+    """
+    db = None
+    cursor = None
+
+    try:
+        db = get_db()
+        cursor = db.cursor(dictionary=True)
+
+        business = _get_owner_business(cursor, int(user_id))
+        business_id = int(business["business_id"])
+
+        # Lock the target wallet before checking the account-level claim.
+        # demo_start.py additionally serializes all onboarding calls per user.
+        balance = _ensure_balance_row(cursor, int(user_id), business_id)
+        coin_balance_id = int(balance["coin_balance_id"])
+        current_balance = int(balance["coin_balance"] or 0)
+
+        # Rule 0 is reserved for this single event. The previous generated
+        # integration package used Rule 6; recognize that exact legacy credit
+        # as already claimed, without rewriting the immutable transaction log.
+        # Search across all wallets owned by the user so creating another
+        # business later cannot result in another welcome grant.
+        cursor.execute(
+            """
+            SELECT history.coin_transaction_history_id
+            FROM coin_transaction_history AS history
+            INNER JOIN coin_balance AS wallet
+                ON wallet.coin_balance_id = history.coin_balance_id
+            WHERE wallet.user_id = %s
+              AND history.transaction_type = 'credit'
+              AND history.coins = %s
+              AND (
+                    (
+                        history.rule_no = %s
+                        AND history.description = %s
+                    )
+                    OR
+                    (
+                        history.rule_no = %s
+                        AND history.description = %s
+                    )
+              )
+            ORDER BY history.coin_transaction_history_id ASC
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (
+                int(user_id),
+                int(COIN_TRANSACTION_RULES[STARTER_BONUS_RULE_NO]["coins"]),
+                STARTER_BONUS_RULE_NO,
+                COIN_TRANSACTION_RULES[STARTER_BONUS_RULE_NO]["description"],
+                LEGACY_STARTER_BONUS_RULE_NO,
+                LEGACY_STARTER_BONUS_DESCRIPTION,
+            ),
+        )
+        existing_grant = cursor.fetchone()
+
+        if existing_grant:
+            db.commit()
+            return {
+                "granted": False,
+                "already_granted": True,
+                "coins": int(COIN_TRANSACTION_RULES[STARTER_BONUS_RULE_NO]["coins"]),
+                "coin_balance": current_balance,
+                "transaction_id": int(existing_grant["coin_transaction_history_id"]),
+            }
+
+        bonus_rule = _resolve_rule(STARTER_BONUS_RULE_NO)
+        bonus_coins = int(bonus_rule["coins"])
+        new_balance = current_balance + bonus_coins
+
+        # coin_balance is an unsigned BIGINT in the current wallet design.
+        if new_balance > 18_446_744_073_709_551_615:
+            raise OverflowError("Coin balance limit exceeded while applying the starter bonus.")
+
+        cursor.execute(
+            """
+            UPDATE coin_balance
+            SET coin_balance = %s,
+                updates_at = CURRENT_TIMESTAMP
+            WHERE coin_balance_id = %s
+            """,
+            (new_balance, coin_balance_id),
+        )
+
+        transaction_id = _record_coin_transaction(
+            cursor,
+            coin_balance_id=coin_balance_id,
+            rule_no=STARTER_BONUS_RULE_NO,
+            coins=bonus_coins,
+            balance_before=current_balance,
+            balance_after=new_balance,
+            reference_id=None,
+            transaction_type="credit",
+        )
+
+        # Commit the grant independently of the downstream onboarding steps.
+        db.commit()
+
+        return {
+            "granted": True,
+            "already_granted": False,
+            "coins": bonus_coins,
+            "coin_balance": new_balance,
+            "transaction_id": transaction_id,
+        }
+
+    except Exception:
+        if db:
+            db.rollback()
+        raise
+
+    finally:
+        if cursor:
+            cursor.close()
+        if db:
+            db.close()
+
+
 def _deduct_usage_rule(
     cursor,
     *,
@@ -526,132 +669,6 @@ def _deduct_usage_rule(
         "transaction_id": transaction_id,
     }
 
-
-def _purchase_subscription_rule(
-    cursor,
-    *,
-    rule: dict,
-    user_id: int,
-    business_id: int,
-    reference_id: int | None,
-) -> dict:
-    """Purchase any configured subscription rule atomically."""
-    balance = _ensure_balance_row(
-        cursor,
-        user_id,
-        business_id,
-    )
-
-    coin_balance_id = int(balance["coin_balance_id"])
-    current_balance = int(balance["coin_balance"] or 0)
-
-    active = _get_active_subscription(
-        cursor,
-        coin_balance_id,
-    )
-
-    if active:
-        active_rule_no = active.get("rule_no")
-        active_rule = (
-            _resolve_rule(int(active_rule_no))
-            if active_rule_no is not None
-            else None
-        )
-        active_name = (
-            active_rule["name"]
-            if active_rule
-            else "an active membership"
-        )
-
-        raise HTTPException(
-            status_code=409,
-            detail=f"Your {active_name.lower()} is already active.",
-        )
-
-    cost = int(rule["coins"])
-
-    if current_balance < cost:
-        raise HTTPException(
-            status_code=402,
-            detail=(
-                f"Insufficient coins. Membership requires {cost} coins, "
-                f"but your current balance is {current_balance}."
-            ),
-        )
-
-    new_balance = current_balance - cost
-
-    # Application time is created only through main.py.
-    # MySQL stores the explicit expiry as a naive UTC TIMESTAMP.
-    expires_at = now_utc() + timedelta(
-        days=int(rule["duration_days"])
-    )
-    expires_at_db = expires_at.replace(tzinfo=None)
-
-    cursor.execute(
-        """
-        UPDATE coin_balance
-        SET
-            coin_balance = %s,
-            updates_at = CURRENT_TIMESTAMP
-        WHERE coin_balance_id = %s
-        """,
-        (
-            new_balance,
-            coin_balance_id,
-        ),
-    )
-
-    cursor.execute(
-        """
-        INSERT INTO coin_subscription_history
-        (
-            coin_balance_id,
-            subscription_taken_rule,
-            updated_at,
-            expires_at
-        )
-        VALUES
-        (
-            %s,
-            %s,
-            CURRENT_TIMESTAMP,
-            %s
-        )
-        """,
-        (
-            coin_balance_id,
-            f"Rule {int(rule['rule_no'])} - {rule['name']}",
-            expires_at_db,
-        ),
-    )
-
-    subscription_history_id = int(cursor.lastrowid)
-
-    transaction_id = _record_coin_transaction(
-        cursor,
-        coin_balance_id=coin_balance_id,
-        rule_no=int(rule["rule_no"]),
-        coins=cost,
-        balance_before=current_balance,
-        balance_after=new_balance,
-        reference_id=(
-            reference_id
-            if reference_id is not None
-            else subscription_history_id
-        ),
-    )
-
-    return {
-        "charged": True,
-        "subscription_active": True,
-        "rule_no": int(rule["rule_no"]),
-        "coins_charged": cost,
-        "coin_balance": new_balance,
-        "transaction_id": transaction_id,
-        "subscription_history_id": subscription_history_id,
-        "expires_at": serialize_datetime(expires_at),
-    }
 
 
 
@@ -780,12 +797,8 @@ def authorize_usage(
             reference_id=website_version_id,
         )
 
-        authorize_usage(
-            cursor=cursor,
-            rule_no=3,
-            user_id=user_id,
-            business_id=business_id,
-        )
+    Subscription rules are intentionally rejected here. Membership plans must
+    be purchased through the authenticated Razorpay checkout endpoints.
 
     The caller owns the surrounding database transaction. Therefore:
 
@@ -842,12 +855,9 @@ def authorize_usage(
         )
 
     if rule["type"] == "subscription":
-        return _purchase_subscription_rule(
-            cursor,
-            rule=rule,
-            user_id=resolved_user_id,
-            business_id=resolved_business_id,
-            reference_id=reference_id,
+        raise HTTPException(
+            status_code=400,
+            detail="Membership plans must be purchased through Razorpay checkout. Coin-based subscription purchases are disabled.",
         )
 
     raise HTTPException(
@@ -1111,73 +1121,16 @@ def get_coin_transactions(
 
 
 # ============================================================
-# PURCHASE MEMBERSHIP USING COINS
+# LEGACY COIN-BASED SUBSCRIPTION ENDPOINT (DISABLED)
 # ============================================================
 
 
-@router.post("/subscription/purchase")
-def purchase_subscription(
-    payload: SubscriptionPurchaseRequest,
+@router.post("/subscription/purchase", deprecated=True)
+def reject_coin_subscription_purchase(
     user_id: int = Depends(get_current_user_id),
 ):
-    """Purchase any configured subscription through the central billing engine."""
-    rule = _resolve_rule(payload.rule_no)
-
-    if rule["type"] != "subscription":
-        raise HTTPException(
-            status_code=400,
-            detail=f"Rule {payload.rule_no} is not a subscription rule.",
-        )
-
-    db = None
-    cursor = None
-
-    try:
-        db = get_db()
-        cursor = db.cursor(dictionary=True)
-
-        business = _get_owner_business(cursor, user_id)
-        business_id = int(business["business_id"])
-
-        result = authorize_usage(
-            cursor=cursor,
-            rule_no=payload.rule_no,
-            user_id=user_id,
-            business_id=business_id,
-        )
-
-        db.commit()
-
-        return {
-            "success": True,
-            "message": f"{rule['name']} activated successfully.",
-            "rule_no": int(rule["rule_no"]),
-            "rule_code": rule["code"],
-            "rule_name": rule["name"],
-            "coin_balance": result["coin_balance"],
-            "subscription_history_id": result.get("subscription_history_id"),
-            "transaction_id": result.get("transaction_id"),
-            "expires_at": result.get("expires_at"),
-        }
-
-    except HTTPException:
-        if db:
-            db.rollback()
-        raise
-
-    except Exception as error:
-        if db:
-            db.rollback()
-
-        print(f"Subscription purchase error: {error}")
-
-        raise HTTPException(
-            status_code=500,
-            detail="Unable to activate membership.",
-        ) from error
-
-    finally:
-        if cursor:
-            cursor.close()
-        if db:
-            db.close()
+    """Prevent old clients from accidentally activating memberships with coins."""
+    raise HTTPException(
+        status_code=410,
+        detail="Coin-based membership purchases are no longer supported. Use the Pay button to complete Razorpay checkout.",
+    )

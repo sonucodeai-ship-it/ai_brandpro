@@ -381,7 +381,7 @@ def qr_analytics(qr_id: int, user_id: int = Depends(get_current_user_id)):
 
 @router.get("/api/qr-codes/{qr_id}/animated-design")
 def get_qr_animated_design(qr_id: int, user_id: int = Depends(get_current_user_id)):
-    """Return the saved AI poster design for an owned QR, if one exists."""
+    """Return the saved deterministic poster template for an owned QR, if one exists."""
     db = cursor = None
     try:
         db = get_db()
@@ -410,7 +410,7 @@ def generate_qr_animated_design(
     payload: QRPosterGenerateRequest,
     user_id: int = Depends(get_current_user_id),
 ):
-    """Generate/regenerate a business-specific poster and persist it per QR."""
+    """Build the hardcoded deterministic poster and persist it per QR."""
     db = cursor = None
     try:
         db = get_db()
@@ -445,7 +445,7 @@ def generate_qr_animated_design(
         if db:
             db.rollback()
         print(f"Animated QR poster database error: {exc}")
-        raise HTTPException(status_code=500, detail="Unable to save the generated QR poster.") from exc
+        raise HTTPException(status_code=500, detail="Unable to save the QR poster.") from exc
     finally:
         if cursor:
             cursor.close()

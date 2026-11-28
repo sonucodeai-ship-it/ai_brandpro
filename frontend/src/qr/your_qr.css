@@ -482,3 +482,11 @@
 @media(max-width:520px){.qr-design-actions{grid-template-columns:1fr}.qr-design-actions button{min-height:43px}}
 
 .qr-design-swatch{display:grid;place-items:center;color:#54215f;background:#f5eafa;font-size:20px}.qr-design-summary small{line-height:1.5;text-transform:none}
+
+
+/* Standard QR preview and action modal. */
+.qr-plain-modal { width: min(100%, 520px); }
+.qr-plain-preview { display:flex; min-height:220px; align-items:center; justify-content:center; gap:10px; padding:20px; border:1px solid #e7eaf1; border-radius:15px; background:linear-gradient(145deg,#fafbff,#f4f6fb); color:#667085; font-size:12px; }
+.qr-plain-preview img { display:block; width:min(100%,230px); height:auto; aspect-ratio:1; object-fit:contain; image-rendering:pixelated; padding:9px; border:1px solid #e6eaf0; border-radius:12px; background:#fff; }
+.qr-plain-actions { grid-template-columns:1fr 1fr; }
+@media(max-width:520px){ .qr-plain-preview{min-height:190px;padding:15px}.qr-plain-preview img{width:min(100%,205px)}.qr-plain-actions{grid-template-columns:1fr} }

@@ -1,12 +1,74 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import "./business_info.css";
+import useProcessing from "../../processing_structure/hooks/useProcessing";
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL ||
+  import.meta.env.VITE_BACKEND_URL ||
+  "http://127.0.0.1:8000";
+
+const DEMO_START_PENDING_PREFIX = "aibrandplus_demo_start_pending";
+
+function getDemoStartPendingKey() {
+  let accountId = "current-account";
+
+  try {
+    const rawUser = localStorage.getItem("auth_user");
+    if (rawUser) {
+      const user = JSON.parse(rawUser);
+      const id =
+        user?.user_id ??
+        user?.id ??
+        user?.user?.user_id ??
+        user?.user?.id;
+      if (id !== undefined && id !== null && String(id).trim()) {
+        accountId = String(id).trim();
+      }
+    }
+  } catch (error) {
+    console.warn("Could not read the signed-in user for onboarding state:", error);
+  }
+
+  return `${DEMO_START_PENDING_PREFIX}:${accountId}`;
+}
+
+async function readApiResponse(response, fallbackMessage) {
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+    data = {};
+  }
+
+  if (response.status === 401) {
+    const error = new Error("Your session has expired. Please sign in again.");
+    error.status = 401;
+    throw error;
+  }
+
+  if (!response.ok) {
+    const detail = data?.detail;
+    const message =
+      typeof detail === "string"
+        ? detail
+        : Array.isArray(detail)
+          ? detail.map((item) => item?.msg || String(item)).join("; ")
+          : fallbackMessage;
+    const error = new Error(message || fallbackMessage);
+    error.status = response.status;
+    throw error;
+  }
+
+  return data;
+}
 
 function BusinessInfo() {
   const navigate = useNavigate();
   const formRef = useRef(null);
+  const processing = useProcessing();
+  const hasSavedBusinessInfoRef = useRef(false);
+  const workspaceSetupCompleteRef = useRef(false);
 
   const [formData, setFormData] = useState({
     owner_name: "",
@@ -49,12 +111,15 @@ function BusinessInfo() {
           return;
         }
 
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.detail || "Unable to load business information.");
+        if (response.status === 404) {
+          // A new account may not have a Business Info row yet.
+          return;
         }
 
+        const data = await readApiResponse(response, "Unable to load business information.");
+
         if (!cancelled && data.business_id) {
+          hasSavedBusinessInfoRef.current = true;
           setFormData({
             owner_name: data.owner_name || "",
             phone_number: data.phone_number || "",
@@ -74,6 +139,31 @@ function BusinessInfo() {
             facebook_link: data.facebook_link || "",
           });
           setUpdatedAtFormatted(data.updated_at_formatted || "");
+
+          // Check durable setup state on the server. This makes retry detection
+          // work even after a browser change or local-storage cleanup.
+          try {
+            const statusResponse = await fetch(
+              `${API_BASE_URL}/api/demo-start/status`,
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            const statusData = await readApiResponse(
+              statusResponse,
+              "Unable to check your starter workspace status."
+            );
+            workspaceSetupCompleteRef.current = statusData.complete === true;
+          } catch (statusError) {
+            if (statusError?.status === 401) {
+              localStorage.removeItem("access_token");
+              localStorage.removeItem("auth_user");
+              navigate("/login", { replace: true });
+              return;
+            }
+            // Do not block the Business Info screen. The next Save changes
+            // invokes the idempotent initializer and safely checks each asset.
+            workspaceSetupCompleteRef.current = false;
+            console.warn("Starter workspace status check failed:", statusError);
+          }
         }
       } catch (loadError) {
         console.error("Business information loading failed:", loadError);
@@ -140,11 +230,26 @@ function BusinessInfo() {
       return;
     }
 
+    const pendingKey = getDemoStartPendingKey();
+    let hasPendingSetup = false;
+    try {
+      hasPendingSetup = localStorage.getItem(pendingKey) === "pending";
+    } catch (storageError) {
+      console.warn("Could not read the onboarding retry marker:", storageError);
+    }
+    const shouldInitializeWorkspace =
+      !hasSavedBusinessInfoRef.current ||
+      hasPendingSetup ||
+      !workspaceSetupCompleteRef.current;
+
     setSaving(true);
     setError("");
     setSuccess("");
 
-    try {
+    let businessWasSaved = false;
+    let setupResult = null;
+
+    const saveBusinessInformation = async () => {
       const response = await fetch(`${API_BASE_URL}/api/business/info`, {
         method: "POST",
         headers: {
@@ -155,7 +260,9 @@ function BusinessInfo() {
           owner_name: formData.owner_name.trim(),
           phone_number: formData.phone_number.trim(),
           staff_members: formData.staff_members.map((staff) => ({
-            ...(staff.business_staff_id ? { business_staff_id: staff.business_staff_id } : {}),
+            ...(staff.business_staff_id
+              ? { business_staff_id: staff.business_staff_id }
+              : {}),
             role: staff.role.trim(),
             name: staff.name.trim(),
           })),
@@ -169,23 +276,143 @@ function BusinessInfo() {
         }),
       });
 
-      if (response.status === 401) {
+      const data = await readApiResponse(
+        response,
+        "Unable to save business information."
+      );
+
+      businessWasSaved = true;
+      hasSavedBusinessInfoRef.current = true;
+      setUpdatedAtFormatted(data.updated_at_formatted || "");
+      return data;
+    };
+
+    const initializeFirstSaveWorkspace = async () => {
+      const response = await fetch(
+        `${API_BASE_URL}/api/demo-start/initialize`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }
+      );
+
+      return readApiResponse(
+        response,
+        "Unable to create your starter dashboard, website, and QR code."
+      );
+    };
+
+    try {
+      if (shouldInitializeWorkspace) {
+        // Persist the retry marker before the first network write. If the browser
+        // closes or a later stage fails, the next Save changes resumes setup.
+        try {
+          localStorage.setItem(pendingKey, "pending");
+        } catch (storageError) {
+          console.warn("Could not persist the onboarding retry marker:", storageError);
+        }
+
+        await processing.runAI(
+          {
+            title: "Setting up your business workspace",
+            message:
+              "Saving your business information and preparing your review dashboard, website, and QR code.",
+            stages: [
+              {
+                title: "Preparing your starter workspace",
+                message:
+                  "Your business profile, review dashboard, website, and QR code are being connected.",
+                progress: 5,
+              },
+            ],
+            success: {
+              title: "Your workspace is ready",
+              message:
+                "Your review dashboard, customer website, and connected QR code are ready.",
+            },
+            errorTitle: "Your workspace setup is incomplete",
+            errorMessage:
+              "Your business information may already be saved. Select Save changes again to safely resume the setup.",
+          },
+          async (task) => {
+            await saveBusinessInformation();
+
+            task.update({
+              title: "Adding your 50 starter coins",
+              message:
+                "Your one-time 50-coin welcome bonus will be credited first. The existing dashboard, website, and QR creation workflows will run next.",
+              progress: 15,
+            });
+
+            setupResult = await initializeFirstSaveWorkspace();
+            const setup = setupResult;
+
+            if (!setup?.success || !setup?.dashboard?.dashboard_id ||
+                !setup?.website?.website_version_id || !setup?.qr?.qr_id) {
+              throw new Error(
+                "The setup service did not confirm all three assets. Save changes again to resume safely."
+              );
+            }
+
+            workspaceSetupCompleteRef.current = true;
+            return setup;
+          }
+        );
+
+        try {
+          localStorage.removeItem(pendingKey);
+        } catch (storageError) {
+          console.warn("Could not clear the onboarding retry marker:", storageError);
+        }
+
+        const walletBalanceValue = setupResult?.wallet?.coin_balance;
+        const remainingCoins =
+          walletBalanceValue === null || walletBalanceValue === undefined
+            ? null
+            : Number(walletBalanceValue);
+        const hasWalletBalance =
+          remainingCoins !== null && Number.isFinite(remainingCoins);
+        const starterCoins = Number(setupResult?.starter_credit?.coins || 50);
+        const starterCreditMessage = setupResult?.starter_credit?.granted
+          ? ` You also received ${starterCoins} free starter coins${
+              hasWalletBalance
+                ? `; ${remainingCoins} coins remain in your wallet after setup.`
+                : "."
+            }`
+          : setupResult?.starter_credit?.already_granted
+            ? ` Your one-time ${starterCoins}-coin welcome bonus was already applied${
+                hasWalletBalance
+                  ? `; your current balance is ${remainingCoins} coins.`
+                  : "."
+              }`
+            : "";
+
+        setSuccess(
+          `Business information saved. Your review dashboard, customer website, and connected QR code are ready.${starterCreditMessage}`
+        );
+      } else {
+        await saveBusinessInformation();
+        setSuccess("Business information saved successfully.");
+      }
+    } catch (saveError) {
+      console.error("Business information save/setup failed:", saveError);
+
+      if (saveError?.status === 401) {
         localStorage.removeItem("access_token");
         localStorage.removeItem("auth_user");
         navigate("/login", { replace: true });
         return;
       }
 
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.detail || "Unable to save business information.");
+      if (shouldInitializeWorkspace && businessWasSaved) {
+        setError(
+          `Business information was saved, but the starter workspace is not complete: ${saveError.message || "Unknown error"} Click Save changes again to resume. Completed assets will be reused.`
+        );
+      } else {
+        setError(saveError.message || "Unable to save business information.");
       }
-
-      setUpdatedAtFormatted(data.updated_at_formatted || "");
-      setSuccess("Business information saved successfully.");
-    } catch (saveError) {
-      console.error("Business information save failed:", saveError);
-      setError(saveError.message || "Unable to save business information.");
     } finally {
       setSaving(false);
     }

@@ -256,41 +256,186 @@ function AppBar() {
       return;
     }
 
-    try {
-      setSubscriptionPurchasing(true);
-      setCoinError("");
-      setCoinMessage("");
+    if (subscriptionPurchasing || rechargePurchasing) return;
 
-      const response = await fetch(
-        `${import.meta.env.VITE_API_BASE_URL}/api/coins/subscription/purchase`,
+    setSubscriptionPurchasing(true);
+    setCoinError("");
+    setCoinMessage("");
+
+    try {
+      const orderResponse = await fetch(
+        `${import.meta.env.VITE_API_BASE_URL}/api/coins/subscription/create-order`,
         {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ rule_no: selectedRuleNo }),
+          body: JSON.stringify({
+            rule_no: selectedRuleNo,
+            previous_order_id: sessionStorage.getItem("aibrandplus_pending_subscription_order_id"),
+          }),
         }
       );
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const error = new Error(
-          data.detail || "Unable to activate membership."
-        );
-        error.status = response.status;
-        throw error;
+      const orderData = await orderResponse.json().catch(() => ({}));
+      if (!orderResponse.ok) {
+        throw new Error(orderData.detail || "Unable to start membership payment.");
       }
 
-      setCoinBalance(Number(data.coin_balance ?? 0));
-      setCoinMessage(
-        `${data.rule_name || data.rule_code || "Membership"} is active.`
+      sessionStorage.setItem(
+        "aibrandplus_pending_subscription_order_id",
+        String(orderData.razorpay_order_id)
       );
-      await loadCoinManagement();
+
+      await ensureRazorpayCheckout();
+
+      // Razorpay may close its modal after a successful payment callback.
+      // Do not send a cancellation request once verification has started.
+      let paymentVerificationStarted = false;
+
+      const handleSubscriptionCheckoutDismissal = async () => {
+        if (paymentVerificationStarted) {
+          setSubscriptionPurchasing(false);
+          return;
+        }
+
+        try {
+          const cancelResponse = await fetch(
+            `${import.meta.env.VITE_API_BASE_URL}/api/coins/subscription/cancel`,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({ razorpay_order_id: orderData.razorpay_order_id }),
+            }
+          );
+          const cancelData = await cancelResponse.json().catch(() => ({}));
+          if (!cancelResponse.ok) {
+            throw new Error(cancelData.detail || "Unable to confirm the checkout status.");
+          }
+
+          setCoinError("");
+          if (cancelData.activated || cancelData.cancelled) {
+            sessionStorage.removeItem("aibrandplus_pending_subscription_order_id");
+          }
+          if (cancelData.activated) {
+            setCoinMessage(
+              `${cancelData.plan_name || orderData.plan?.name || "Membership"} was paid successfully and is active.`
+            );
+            await loadCoinManagement();
+          } else if (cancelData.cancelled) {
+            setCoinMessage(
+              "Checkout cancelled. No payment was captured. You can now choose another membership plan."
+            );
+          } else {
+            setCoinMessage(
+              "Razorpay is still processing the previous payment. Please wait for confirmation before choosing another plan."
+            );
+          }
+        } catch (cancelError) {
+          console.error("Membership checkout reconciliation failed:", cancelError);
+          setCoinError(
+            "Checkout closed, but its payment status could not be confirmed. Please refresh membership status before starting another payment."
+          );
+        } finally {
+          setSubscriptionPurchasing(false);
+        }
+      };
+
+      const checkout = new window.Razorpay({
+        key: orderData.razorpay_key_id,
+        amount: orderData.amount,
+        currency: orderData.currency || "INR",
+        name: "AI Brand Plus",
+        description: orderData.plan?.name || "Membership plan",
+        order_id: orderData.razorpay_order_id,
+        image: "https://aibrandplus.com/favicon.ico",
+        notes: {
+          subscription_payment_order_id: String(orderData.subscription_payment_order_id),
+          plan_code: String(orderData.plan?.code || ""),
+        },
+        theme: { color: "#5145f5" },
+        handler: async (paymentResponse) => {
+          paymentVerificationStarted = true;
+          try {
+            const verifyResponse = await fetch(
+              `${import.meta.env.VITE_API_BASE_URL}/api/coins/subscription/verify`,
+              {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify(paymentResponse),
+              }
+            );
+            const verifyData = await verifyResponse.json().catch(() => ({}));
+            if (!verifyResponse.ok) {
+              throw new Error(
+                verifyData.detail || "Payment verification is pending. Please refresh shortly."
+              );
+            }
+
+            let latestStatus = verifyData;
+            // Activation happens only after a captured payment. If Razorpay
+            // reports authorization first, allow the signed webhook to finish
+            // capture processing and refresh this UI from the status endpoint.
+            for (
+              let attempt = 0;
+              attempt < 8 &&
+              !latestStatus.activated &&
+              !["failed", "refunded", "cancelled"].includes(String(latestStatus.status || "").toLowerCase());
+              attempt += 1
+            ) {
+              await new Promise((resolve) => window.setTimeout(resolve, 1500));
+              const statusResponse = await fetch(
+                `${import.meta.env.VITE_API_BASE_URL}/api/coins/subscription/status/${encodeURIComponent(orderData.razorpay_order_id)}`,
+                { method: "GET", headers: { Authorization: `Bearer ${token}` } }
+              );
+              const statusData = await statusResponse.json().catch(() => ({}));
+              if (statusResponse.ok) latestStatus = statusData;
+            }
+
+            if (latestStatus.activated) {
+              sessionStorage.removeItem("aibrandplus_pending_subscription_order_id");
+              setCoinMessage(
+                `${latestStatus.plan_name || orderData.plan?.name || "Membership"} activated successfully. Expires ${latestStatus.expires_at ? new Date(latestStatus.expires_at).toLocaleDateString("en-IN") : "as per your plan"}. Your coin balance was not used.`
+              );
+              await loadCoinManagement();
+            } else if (["failed", "refunded", "cancelled"].includes(String(latestStatus.status || "").toLowerCase())) {
+              sessionStorage.removeItem("aibrandplus_pending_subscription_order_id");
+              setCoinError("Payment failed or was cancelled. Your membership has not been activated.");
+            } else {
+              setCoinMessage(
+                "Payment received. Razorpay is confirming capture; your membership will activate automatically after confirmation. Refresh your membership status shortly."
+              );
+            }
+          } catch (error) {
+            console.error("Membership payment verification failed:", error);
+            setCoinError(error.message || "Payment status is being confirmed. Please refresh shortly.");
+          } finally {
+            setSubscriptionPurchasing(false);
+          }
+        },
+        modal: {
+          ondismiss: handleSubscriptionCheckoutDismissal,
+          confirm_close: true,
+        },
+      });
+
+      checkout.on("payment.failed", (failure) => {
+        const description = failure?.error?.description;
+        setCoinError(description || "Payment attempt failed. You can retry in this checkout or close it to choose another plan.");
+        // Keep the plan buttons locked until Razorpay Checkout is dismissed.
+        // The modal.ondismiss callback performs server-side reconciliation.
+      });
+
+      checkout.open();
     } catch (error) {
-      console.error("Membership purchase failed:", error);
-      setCoinError(error.message || "Unable to activate membership.");
-    } finally {
+      console.error("Membership payment initiation failed:", error);
+      setCoinError(error.message || "Unable to start membership payment.");
       setSubscriptionPurchasing(false);
     }
   };
@@ -571,11 +716,11 @@ function AppBar() {
                                 type="button"
                                 className="app-bar-recharge-button"
                                 onClick={() => purchaseCoinPackage(item.package_code)}
-                                disabled={Boolean(rechargePurchasing) || coinManagementLoading}
+                                disabled={Boolean(rechargePurchasing) || subscriptionPurchasing || coinManagementLoading}
                               >
                                 {rechargePurchasing === item.package_code
                                   ? "Opening..."
-                                  : `₹${(Number(item.amount_paise) / 100).toLocaleString("en-IN")}`}
+                                  : `Pay ₹${(Number(item.amount_paise) / 100).toLocaleString("en-IN")}`}
                               </button>
                             </div>
                           ))}
@@ -638,9 +783,7 @@ function AppBar() {
                                   </small>
                                 ) : (
                                   <small>
-                                    Rule {plan.rule_no} ·{" "}
-                                    {Number(plan.coins).toLocaleString("en-IN")}{" "}
-                                    coins / {durationLabel}
+                                    ₹{(Number(plan.price_paise || 0) / 100).toLocaleString("en-IN")} / {durationLabel}
                                   </small>
                                 )}
                               </div>
@@ -651,16 +794,17 @@ function AppBar() {
                                 onClick={() => purchaseSubscription(plan.rule_no)}
                                 disabled={
                                   subscriptionPurchasing ||
+                                  Boolean(rechargePurchasing) ||
                                   Boolean(coinManagement?.subscription?.active)
                                 }
                               >
                                 {subscriptionPurchasing
-                                  ? "Activating..."
+                                  ? "Opening payment..."
                                   : activePlan
                                     ? "Active"
                                     : anotherPlanActive
                                       ? "Unavailable"
-                                      : `Use ${Number(plan.coins).toLocaleString("en-IN")}`}
+                                      : `Pay ₹${(Number(plan.price_paise || 0) / 100).toLocaleString("en-IN")}`}
                               </button>
                             </div>
                           );
@@ -920,7 +1064,7 @@ function AppBar() {
                   className={`app-bar-menu-item ${
                     isActive("/your-website") ? "active" : ""
                   }`}
-                  onClick={() => goTo("/your-website")}
+                  onClick={() => goTo("/your-website/history")}
                   role="menuitem"
                 >
                   <span className="app-bar-menu-icon" aria-hidden="true">

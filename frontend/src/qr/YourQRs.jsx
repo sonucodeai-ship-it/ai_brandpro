@@ -5,6 +5,25 @@ import { qrApi } from "./qrApi";
 import "./your_qr.css";
 
 const initialForm = { qr_name: "", dashboard_id: "", website_version_id: "" };
+const POSTER_SCHEMA_VERSION = 11;
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[character]));
+}
+
+function qrFilename(qr) {
+  const safeName = String(qr?.qr_name || "qr-code")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+  return `ai-brand-plus-qr-${safeName || qr?.qr_id || "code"}.png`;
+}
 
 function formatDate(value) {
   if (!value) return "—";
@@ -38,6 +57,10 @@ export default function YourQRs({ getQrLandingUrl }) {
   const [designLoading, setDesignLoading] = useState(false);
   const [designError, setDesignError] = useState("");
   const [posterOrientation, setPosterOrientation] = useState("landscape");
+  const [plainQR, setPlainQR] = useState(null);
+  const [qrPreviewDataUrl, setQrPreviewDataUrl] = useState("");
+  const [qrPreviewLoading, setQrPreviewLoading] = useState(false);
+  const [qrPreviewError, setQrPreviewError] = useState("");
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -110,24 +133,91 @@ export default function YourQRs({ getQrLandingUrl }) {
     }
   };
 
+  const buildQRDataUrl = async (qr, width = 1200) => {
+    if (!qr?.qr_token) throw new Error("This QR code does not have a valid token.");
+    const publicUrl = getQrLandingUrl(
+      qr.business_name || resources.business?.business_name,
+      qr.qr_token
+    );
+    return QRCode.toDataURL(publicUrl, {
+      errorCorrectionLevel: "H",
+      margin: 3,
+      width,
+      color: { dark: "#101828", light: "#FFFFFF" },
+    });
+  };
+
+  const openQROptions = async (qr) => {
+    setPlainQR(qr);
+    setQrPreviewDataUrl("");
+    setQrPreviewError("");
+    setQrPreviewLoading(true);
+    try {
+      const dataUrl = await buildQRDataUrl(qr, 900);
+      setQrPreviewDataUrl(dataUrl);
+    } catch (err) {
+      setQrPreviewError(err.message || "Unable to prepare the QR preview.");
+    } finally {
+      setQrPreviewLoading(false);
+    }
+  };
+
+  const viewQR = async () => {
+    if (!plainQR) return;
+
+    // Open synchronously in the click gesture to avoid popup blockers.
+    const previewWindow = window.open("about:blank", "_blank");
+    if (!previewWindow) {
+      setQrPreviewError("Your browser blocked the QR preview. Allow popups and try again.");
+      return;
+    }
+
+    try {
+      const dataUrl = qrPreviewDataUrl || await buildQRDataUrl(plainQR, 1200);
+      const businessName = escapeHTML(
+        plainQR.business_name || resources.business?.business_name || "Our Business"
+      );
+      const qrName = escapeHTML(plainQR.qr_name || "Business QR code");
+      previewWindow.document.open();
+      previewWindow.document.write(`<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>${qrName} — QR Code</title>
+  <style>
+    *{box-sizing:border-box}html,body{margin:0;min-height:100%;font-family:Inter,Arial,sans-serif}
+    body{display:grid;place-items:center;padding:28px;background:#f4f6fb;color:#172033}
+    main{width:min(100%,520px);padding:32px;border:1px solid #e4e8f0;border-radius:22px;background:#fff;text-align:center;box-shadow:0 18px 55px #17203312}
+    h1{margin:0 0 8px;font-size:24px;letter-spacing:-.5px}p{margin:0;color:#667085;font-size:14px;line-height:1.6}
+    img{display:block;width:min(100%,360px);height:auto;margin:26px auto 18px;image-rendering:pixelated}
+    .hint{font-size:12px}
+    @media print{body{padding:0;background:#fff}main{border:0;box-shadow:none;width:100%;padding:0}img{width:320px}}
+  </style>
+</head>
+<body><main><h1>${qrName}</h1><p>${businessName}</p><img src="${dataUrl}" alt="Scannable QR code for ${qrName}"><p class="hint">Scan this QR code with your phone camera.</p></main></body>
+</html>`);
+      previewWindow.document.close();
+    } catch (err) {
+      previewWindow.close();
+      setQrPreviewError(err.message || "Unable to open the QR preview.");
+    }
+  };
+
   const downloadQR = async (qr) => {
     setDownloadingId(qr.qr_id);
+    setQrPreviewError("");
     setError("");
     try {
-      // Only the stable public entry URL is embedded. Destinations are resolved by the backend.
-      const publicUrl = getQrLandingUrl(qr.business_name || resources.business?.business_name, qr.qr_token);
-      const dataUrl = await QRCode.toDataURL(publicUrl, {
-        errorCorrectionLevel: "H", margin: 3, width: 1024,
-        color: { dark: "#101828", light: "#FFFFFF" },
-      });
-      downloadBlobUrl(dataUrl, `ai-reviewer-qr-${qr.qr_name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || qr.qr_id}.png`);
+      const dataUrl = await buildQRDataUrl(qr, 1024);
+      downloadBlobUrl(dataUrl, qrFilename(qr));
     } catch (err) {
-      setError(err.message || "Unable to download QR image.");
+      setQrPreviewError(err.message || "Unable to download QR image.");
     } finally {
       setDownloadingId(null);
     }
   };
-
 
   const openAnimatedQR = async (qr) => {
     setDesignQR(qr);
@@ -137,11 +227,23 @@ export default function YourQRs({ getQrLandingUrl }) {
     setDesignLoading(true);
     try {
       const result = await qrApi.getAnimatedDesign(qr.qr_id);
-      const savedDesign = result.animated_qr || null;
+      let savedDesign = result.animated_qr || null;
+
+      // Upgrade any saved poster from an older schema to the current
+      // application-owned deterministic template.
+      if (Number(savedDesign?.schema_version) !== POSTER_SCHEMA_VERSION) {
+        const preferredOrientation = savedDesign?.orientation === "portrait" ? "portrait" : "landscape";
+        const generated = await qrApi.generateAnimatedDesign(qr.qr_id, preferredOrientation);
+        savedDesign = generated.animated_qr || null;
+      }
+
+      if (!savedDesign?.html || !savedDesign?.css) {
+        throw new Error("The QR poster template could not be prepared. Please try again.");
+      }
       setAnimatedDesign(savedDesign);
-      setPosterOrientation(savedDesign?.orientation === "portrait" ? "portrait" : "landscape");
+      setPosterOrientation(savedDesign.orientation === "portrait" ? "portrait" : "landscape");
     } catch (err) {
-      setDesignError(err.message || "Unable to load the QR design.");
+      setDesignError(err.message || "Unable to load the QR poster.");
     } finally {
       setDesignLoading(false);
     }
@@ -165,7 +267,7 @@ export default function YourQRs({ getQrLandingUrl }) {
 
   const buildAnimatedPosterHTML = async () => {
     if (!designQR || !animatedDesign?.html || !animatedDesign?.css) {
-      throw new Error("Generate the business QR design first.");
+      throw new Error("Prepare the business QR poster first.");
     }
     const orientation = animatedDesign.orientation === "portrait" ? "portrait" : "landscape";
     const isPortrait = orientation === "portrait";
@@ -181,12 +283,11 @@ export default function YourQRs({ getQrLandingUrl }) {
       "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;",
     }[c]));
     const qrImage = `<img class="qr-poster-code" src="${qrDataUrl}" alt="Scan to connect with ${escapeHTML(businessName)}">`;
-    // The backend HTML sanitizer normalizes boolean attributes to data-qr-code-slot=""
-    // and AI may add a class to the placeholder. Match the slot structurally,
-    // not by one exact serialized spelling.
+    // Match the trusted QR slot structurally so HTML serialization differences
+    // do not break poster rendering.
     const slotPattern = /<div\b(?=[^>]*\bdata-qr-code-slot(?:\s*=\s*(?:""|''))?(?=\s|\/?>))[^>]*>\s*<\/div>/i;
     if (!slotPattern.test(animatedDesign.html)) {
-      throw new Error("The saved poster is missing its QR placement. Please regenerate the poster.");
+      throw new Error("The poster template is missing its QR placement. Please regenerate the poster.");
     }
     const orientationClass = animatedDesign.orientation === "portrait" ? "qr-poster-portrait" : "qr-poster-landscape";
     const posterMarkup = animatedDesign.html
@@ -244,7 +345,7 @@ ${animatedDesign.css}
     try {
       const html = await buildAnimatedPosterHTML();
 
-      // A4 at 300 DPI. Swap dimensions for portrait without changing the AI composition.
+      // A4 at 300 DPI. Swap dimensions for portrait while preserving the fixed application template.
       const isPortrait = animatedDesign.orientation === "portrait";
       const cssWidth = isPortrait ? 793.70 : 1122.52;
       const cssHeight = isPortrait ? 1122.52 : 793.70;
@@ -299,9 +400,9 @@ ${animatedDesign.css}
       }));
 
       const poster = frameDocument.querySelector(".qr-poster");
-      if (!poster) throw new Error("The saved design does not contain a poster canvas.");
+      if (!poster) throw new Error("The poster template does not contain a poster canvas.");
 
-      // Override preview-only sizing. Keep the AI composition intact while
+      // Override preview-only sizing. Keep the fixed poster composition intact while
       // giving it a deterministic A4 landscape canvas for rasterization.
       const frameWidth = Math.ceil(cssWidth + 48);
       const frameHeight = Math.ceil(cssHeight + 48);
@@ -454,8 +555,8 @@ ${animatedDesign.css}
                 <div><strong>{Number(qr.showcase_clicks || 0).toLocaleString("en-IN")}</strong><span>Showcase clicks</span></div>
               </div>
               <div className="qr-card-actions">
-                <button className="qr-primary-button qr-download-button" type="button" onClick={() => downloadQR(qr)} disabled={downloadingId === qr.qr_id || !qr.is_active}>
-                  {downloadingId === qr.qr_id ? "Preparing…" : "↓ Download only QR image"}
+                <button className="qr-primary-button qr-download-button" type="button" onClick={() => openQROptions(qr)} disabled={!qr.is_active}>
+                  ↓ Download only QR image
                 </button>
                 <button className="qr-secondary-button qr-animated-download-button" type="button" onClick={() => openAnimatedQR(qr)} disabled={!qr.is_active}>
                   ✦ Download designed QR poster
@@ -470,13 +571,39 @@ ${animatedDesign.css}
       )}
 
 
+      {plainQR && <div className="qr-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !qrPreviewLoading && downloadingId !== plainQR.qr_id) setPlainQR(null); }}>
+        <section className="qr-modal qr-design-modal qr-plain-modal" role="dialog" aria-modal="true" aria-labelledby="qr-plain-title">
+          <div className="qr-modal-header">
+            <div>
+              <div className="qr-eyebrow">STANDARD QR IMAGE</div>
+              <h2 id="qr-plain-title">{plainQR.qr_name || "Your QR code"}</h2>
+              <p>View the scannable QR code or download it as a high-resolution PNG. The QR destination remains unchanged.</p>
+            </div>
+            <button type="button" className="qr-modal-close" aria-label="Close" disabled={qrPreviewLoading || downloadingId === plainQR.qr_id} onClick={() => setPlainQR(null)}>×</button>
+          </div>
+          <div className="qr-plain-preview" aria-live="polite">
+            {qrPreviewLoading ? <><span className="qr-spinner" /> Preparing QR preview…</> :
+              qrPreviewDataUrl ? <img src={qrPreviewDataUrl} alt={`QR code for ${plainQR.qr_name || "business"}`} /> :
+              <span>QR preview is not available.</span>}
+          </div>
+          {qrPreviewError && <div className="qr-alert qr-alert-error" role="alert">{qrPreviewError}</div>}
+          <div className="qr-design-actions qr-plain-actions">
+            <button className="qr-secondary-button" type="button" onClick={viewQR} disabled={qrPreviewLoading}>View QR</button>
+            <button className="qr-primary-button" type="button" onClick={() => downloadQR(plainQR)} disabled={qrPreviewLoading || downloadingId === plainQR.qr_id}>
+              {downloadingId === plainQR.qr_id ? "Preparing download…" : "Download QR"}
+            </button>
+          </div>
+          <p className="qr-design-footnote">PNG export uses high error correction and a white quiet zone to help preserve scan reliability. Keep the QR square and avoid cropping its edges.</p>
+        </section>
+      </div>}
+
       {designQR && <div className="qr-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !designLoading) setDesignQR(null); }}>
         <section className="qr-modal qr-design-modal" role="dialog" aria-modal="true" aria-labelledby="qr-design-title">
           <div className="qr-modal-header">
             <div>
-              <div className="qr-eyebrow">AI BUSINESS POSTER</div>
+              <div className="qr-eyebrow">BUSINESS QR POSTER</div>
               <h2 id="qr-design-title">Your business QR poster</h2>
-              <p>Creates a reference-style A4 QR poster with a large smartphone scanner and your real QR code. Your scan destination stays the same.</p>
+              <p>Creates a consistent A4 poster from a fixed, application-designed template with your real QR code. No AI is used, and your scan destination stays the same.</p>
             </div>
             <button type="button" className="qr-modal-close" aria-label="Close" onClick={() => !designLoading && setDesignQR(null)}>×</button>
           </div>
@@ -489,23 +616,23 @@ ${animatedDesign.css}
             <small>A4 Landscape is the recommended reference layout: sparse business details on the left and a large QR phone on the right.</small>
           </label>
           <div className="qr-design-status">
-            {designLoading ? <><span className="qr-spinner" /> {animatedDesign ? "Generating a fresh design…" : "Checking your saved design…"}</> :
-              animatedDesign ? <><span className="qr-design-dot" /> Saved A4 {savedPosterOrientation} design ready</> : "No poster design has been generated for this QR yet."}
+            {designLoading ? <><span className="qr-spinner" /> {animatedDesign ? "Refreshing the poster template…" : "Preparing your poster…"}</> :
+              animatedDesign ? <><span className="qr-design-dot" /> A4 {savedPosterOrientation} poster ready</> : "Your poster is not available yet."}
           </div>
           {orientationChanged && <div className="qr-alert qr-alert-success" role="status">You've selected A4 {posterOrientation}. Generate or regenerate the poster to apply this orientation before viewing or downloading.</div>}
           {designError && <div className="qr-alert qr-alert-error" role="alert">{designError}</div>}
           {animatedDesign && <div className="qr-design-summary">
             <span className="qr-design-swatch" aria-hidden="true">✦</span>
-            <div><strong>Art-directed poster saved</strong><small>{animatedDesign.design_notes || "Custom HTML and CSS generated for this business."}</small></div>
+            <div><strong>Application-designed poster</strong><small>{animatedDesign.design_notes || "A fixed, deterministic poster template with your business details."}</small></div>
           </div>}
           <div className="qr-design-actions">
             <button className="qr-secondary-button" type="button" onClick={viewAnimatedQR} disabled={!animatedDesign || designLoading || orientationChanged}>View poster</button>
             <button className="qr-secondary-button" type="button" onClick={downloadAnimatedQR} disabled={!animatedDesign || designLoading || orientationChanged || downloadingId === designQR.qr_id}>Download poster</button>
             <button className="qr-primary-button" type="button" onClick={generateAnimatedQR} disabled={designLoading}>
-              {designLoading ? "Please wait…" : animatedDesign ? "Regenerate poster" : "Generate poster"}
+              {designLoading ? "Please wait…" : animatedDesign ? "Refresh poster" : "Generate poster"}
             </button>
           </div>
-          <p className="qr-design-footnote">Each QR stores its own HTML/CSS design and selected orientation. Download exports a 300-DPI A4 PNG; regenerating replaces only this QR's saved poster.</p>
+          <p className="qr-design-footnote">Each QR stores its own fixed-template poster and selected orientation. Download exports a 300-DPI A4 PNG; refreshing replaces only this QR's saved poster.</p>
         </section>
       </div>}
 

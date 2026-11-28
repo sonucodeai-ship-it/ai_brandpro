@@ -143,7 +143,7 @@ function Menu() {
           <button
             className="menu-card"
             aria-label="Open Your Website"
-            onClick={() => handleNavigation("/your-website")}
+            onClick={() => handleNavigation("/your-website/history")}
             type="button"
           >
             <div className="menu-card-top">
