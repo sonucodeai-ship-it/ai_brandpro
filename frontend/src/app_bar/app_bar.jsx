@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import "./app_bar.css";
+import AssistantLauncher from "../ai_assistant/AssistantLauncher";
 
 /*
  * AppBar
@@ -732,7 +733,7 @@ function AppBar() {
                     <div className="app-bar-coin-section">
                       <div className="app-bar-coin-section-title">Pay as you use</div>
                       <div className="app-bar-coin-rule"><span>Review generated</span><strong>−1 coin</strong></div>
-                      <div className="app-bar-coin-rule"><span>Website published</span><strong>−49 coins</strong></div>
+                      <div className="app-bar-coin-rule"><span>Website published</span><strong>39 coins</strong></div>
                     </div>
 
                     <div className="app-bar-coin-section">
@@ -949,6 +950,9 @@ function AppBar() {
             )}
           </div>
 
+          {/* Mount ROMA for authenticated pages; the launcher portals its floating button to document.body. */}
+          <AssistantLauncher />
+
           {/* Account */}
           <div className="app-bar-account" ref={menuRef}>
             <button
@@ -1057,6 +1061,23 @@ function AppBar() {
                     </svg>
                   </span>
                   <span>Home</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`app-bar-menu-item ${
+                    isActive("/campaign") ? "active" : ""
+                  }`}
+                  onClick={() => goTo("/campaign")}
+                  role="menuitem"
+                >
+                  <span className="app-bar-menu-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24">
+                      <rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" />
+                      <path d="m4 7 8 6 8-6" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                  <span>Campaign</span>
                 </button>
 
                 <button

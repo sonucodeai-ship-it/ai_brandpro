@@ -556,10 +556,10 @@ ${animatedDesign.css}
               </div>
               <div className="qr-card-actions">
                 <button className="qr-primary-button qr-download-button" type="button" onClick={() => openQROptions(qr)} disabled={!qr.is_active}>
-                  ↓ Download only QR image
+                  ↓ Download Simple QR Image
                 </button>
                 <button className="qr-secondary-button qr-animated-download-button" type="button" onClick={() => openAnimatedQR(qr)} disabled={!qr.is_active}>
-                  ✦ Download designed QR poster
+                  ✦ Download Designed QR poster
                 </button>
                 <button className="qr-secondary-button" type="button" onClick={() => openManage(qr)}>Manage QR</button>
                 <button className="qr-icon-button" type="button" title={qr.is_active ? "Disable QR" : "Enable QR"} aria-label={qr.is_active ? "Disable QR" : "Enable QR"} onClick={() => toggleStatus(qr)}>{qr.is_active ? "Ⅱ" : "▶"}</button>

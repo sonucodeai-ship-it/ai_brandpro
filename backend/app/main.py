@@ -1,6 +1,10 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import Field, model_validator
+
+from ai_assistant.assistant_routes import router as ai_assistant_router
 
 
 
@@ -219,8 +223,26 @@ from app.coin_recharge_routes import (
 from app.qr_backend.routes import router as qr_router
 from app.demo_start import router as demo_start_router
 
+# Multi-channel Campaign module (shared MySQL infrastructure; Gmail SMTP is the first channel).
+from campaign.email.email_routes import router as email_campaign_router
+from campaign.email.email_worker import start_email_worker, stop_email_worker
+
 # Admin router
 from app.Admin_backend.admin_routes import router as admin_router
+
+
+# =========================================================
+# APPLICATION LIFESPAN
+# =========================================================
+
+@asynccontextmanager
+async def app_lifespan(app: FastAPI):
+    """Start and stop the MySQL campaign email worker with FastAPI."""
+    start_email_worker()
+    try:
+        yield
+    finally:
+        stop_email_worker()
 
 
 # =========================================================
@@ -231,6 +253,7 @@ app = FastAPI(
     title="AI Review Generator",
     description="AI-powered business review generation API",
     version="1.0.0",
+    lifespan=app_lifespan,
 )
 
 
@@ -239,6 +262,14 @@ app = FastAPI(
 # =========================================================
 
 app.include_router(auth_router)
+
+
+
+# =========================================================
+# AI Assistant ROUTES
+# =========================================================
+
+app.include_router(ai_assistant_router)
 
 
 # =========================================================
@@ -300,6 +331,12 @@ app.include_router(demo_start_router)
 
 app.include_router(admin_router)
 
+
+# =========================================================
+# GMAIL SMTP EMAIL CAMPAIGNS
+# =========================================================
+
+app.include_router(email_campaign_router)
 
 
 # =========================================================

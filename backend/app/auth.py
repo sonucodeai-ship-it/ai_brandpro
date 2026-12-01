@@ -1,13 +1,23 @@
-import os
-from datetime import datetime, timedelta
+"""Authentication helpers for AI BrandPlus.
 
+This module deliberately does not import app.main. That avoids a circular
+import when main.py imports authentication and feature routers.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime, timedelta, timezone
+
+from dotenv import load_dotenv
 from fastapi import Header, HTTPException
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
 from app.database import get_db
-from app.main import ensure_utc, now_utc
 
+# Load the backend .env before reading authentication settings.
+load_dotenv()
 
 # =========================================================
 # CONFIGURATION
@@ -15,300 +25,161 @@ from app.main import ensure_utc, now_utc
 
 JWT_SECRET = os.getenv("JWT_SECRET")
 JWT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
+JWT_EXPIRE_MINUTES = int(os.getenv("JWT_EXPIRE_MINUTES", "1440"))
 
-JWT_EXPIRE_MINUTES = int(
-    os.getenv("JWT_EXPIRE_MINUTES", "1440")
-)
-
-
-# JWT secret must be sufficiently strong.
 if not JWT_SECRET or len(JWT_SECRET) < 32:
-    raise RuntimeError(
-        "JWT_SECRET must be configured and contain at least 32 characters."
-    )
+    raise RuntimeError("JWT_SECRET must be configured and contain at least 32 characters.")
+
+if JWT_EXPIRE_MINUTES <= 0:
+    raise RuntimeError("JWT_EXPIRE_MINUTES must be a positive integer.")
+
+# =========================================================
+# LOCAL UTC HELPERS
+# =========================================================
+
+
+def _now_utc() -> datetime:
+    """Return timezone-aware current UTC time without importing app.main."""
+    return datetime.now(timezone.utc)
+
+
+def _ensure_utc(value: datetime | None) -> datetime | None:
+    """Interpret naive MySQL datetimes as UTC and normalize aware values."""
+    if value is None:
+        return None
+    if not isinstance(value, datetime):
+        raise TypeError("Expected a datetime value from the authentication database.")
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
 
 
 # =========================================================
 # PASSWORD HASHING
 # =========================================================
 
-pwd_context = CryptContext(
-    schemes=["bcrypt"],
-    deprecated="auto",
-)
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 def hash_password(password: str) -> str:
-    """
-    Hash a plain-text password using bcrypt.
-
-    Args:
-        password: Plain-text password.
-
-    Returns:
-        Secure bcrypt password hash.
-    """
-
+    """Hash a plain-text password using bcrypt."""
     return pwd_context.hash(password)
 
 
-def verify_password(
-    plain_password: str,
-    hashed_password: str,
-) -> bool:
-    """
-    Verify a plain-text password against a stored hash.
-
-    Args:
-        plain_password: Password entered by the user.
-        hashed_password: Password hash stored in the database.
-
-    Returns:
-        True if the password matches, otherwise False.
-    """
-
-    return pwd_context.verify(
-        plain_password,
-        hashed_password,
-    )
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verify a plain-text password against its stored bcrypt hash."""
+    try:
+        return pwd_context.verify(plain_password, hashed_password)
+    except (ValueError, TypeError):
+        return False
 
 
 # =========================================================
 # JWT TOKEN MANAGEMENT
 # =========================================================
 
-def create_access_token(
-    user_id: int,
-) -> tuple[str, datetime]:
-    """
-    Create a JWT access token for an authenticated user.
 
-    Args:
-        user_id: Database ID of the authenticated user.
+def create_access_token(user_id: int) -> tuple[str, datetime]:
+    """Create a signed JWT and return it with its UTC expiry datetime."""
+    if int(user_id) <= 0:
+        raise ValueError("user_id must be a positive integer.")
 
-    Returns:
-        Tuple containing:
-        - JWT token
-        - UTC expiration datetime
-    """
-
-    expires_at = now_utc() + timedelta(
-        minutes=JWT_EXPIRE_MINUTES
-    )
-
-    payload = {
-        "sub": str(user_id),
-        "exp": expires_at,
-    }
-
-    token = jwt.encode(
-        payload,
-        JWT_SECRET,
-        algorithm=JWT_ALGORITHM,
-    )
-
+    expires_at = _now_utc() + timedelta(minutes=JWT_EXPIRE_MINUTES)
+    payload = {"sub": str(int(user_id)), "exp": expires_at}
+    token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
     return token, expires_at
 
 
 def decode_access_token(token: str) -> int:
-    """
-    Decode and validate a JWT access token.
-
-    Args:
-        token: JWT token string.
-
-    Returns:
-        User ID stored in the token.
-
-    Raises:
-        HTTPException: If the token is invalid or expired.
-    """
-
+    """Decode a JWT and return its positive user ID."""
     try:
-        payload = jwt.decode(
-            token,
-            JWT_SECRET,
-            algorithms=[JWT_ALGORITHM],
-        )
-
-        user_id = payload.get("sub")
-
-        if not user_id:
-            raise HTTPException(
-                status_code=401,
-                detail="Invalid authentication token.",
-            )
-
-        return int(user_id)
-
-    except (JWTError, ValueError, TypeError) as error:
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid or expired authentication token.",
-        ) from error
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+        subject = payload.get("sub")
+        if not subject:
+            raise ValueError("Missing token subject.")
+        user_id = int(subject)
+        if user_id <= 0:
+            raise ValueError("Invalid token subject.")
+        return user_id
+    except (JWTError, ValueError, TypeError) as exc:
+        raise HTTPException(status_code=401, detail="Invalid or expired authentication token.") from exc
 
 
 # =========================================================
 # CURRENT USER AUTHENTICATION
 # =========================================================
 
-def get_current_user_id(
-    authorization: str = Header(...),
-) -> int:
-    """
-    Validate the Authorization header and return the
-    authenticated user's ID.
 
-    Expected format:
+def get_current_user_id(authorization: str = Header(...)) -> int:
+    """Validate the Bearer JWT against ai_reviewer.auth_token and users."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Bearer token required.")
 
-        Authorization: Bearer <JWT_TOKEN>
-    """
-
-    # -----------------------------------------------------
-    # Validate Authorization header
-    # -----------------------------------------------------
-
-    if not authorization:
-        raise HTTPException(
-            status_code=401,
-            detail="Authorization header required.",
-        )
-
-    if not authorization.startswith("Bearer "):
-        raise HTTPException(
-            status_code=401,
-            detail="Bearer token required.",
-        )
-
-    token = authorization.split(
-        " ",
-        1,
-    )[1].strip()
-
+    token = authorization.split(" ", 1)[1].strip()
     if not token:
-        raise HTTPException(
-            status_code=401,
-            detail="Authentication token required.",
-        )
-
-    # -----------------------------------------------------
-    # Decode JWT
-    # -----------------------------------------------------
+        raise HTTPException(status_code=401, detail="Authentication token required.")
 
     user_id = decode_access_token(token)
-
-    # -----------------------------------------------------
-    # Verify token against database
-    # -----------------------------------------------------
-
-    connection = get_db()
-    cursor = connection.cursor(dictionary=True)
-
+    connection = None
+    cursor = None
     try:
+        connection = get_db()
+        cursor = connection.cursor(dictionary=True)
         cursor.execute(
             """
-            SELECT
-                u.user_id,
-                u.is_active,
-                t.is_revoked,
-                t.expires_at
+            SELECT u.user_id, u.is_active, t.is_revoked, t.expires_at
             FROM auth_token AS t
-            INNER JOIN users AS u
-                ON u.user_id = t.user_id
-            WHERE t.jwt_token = %s
-              AND t.user_id = %s
+            INNER JOIN users AS u ON u.user_id = t.user_id
+            WHERE t.jwt_token = %s AND t.user_id = %s
             LIMIT 1
             """,
-            (
-                token,
-                user_id,
-            ),
+            (token, user_id),
         )
-
         token_data = cursor.fetchone()
 
         if not token_data:
-            raise HTTPException(
-                status_code=401,
-                detail="Authentication token not found.",
-            )
-
-        # -------------------------------------------------
-        # Check token revocation
-        # -------------------------------------------------
-
+            raise HTTPException(status_code=401, detail="Authentication token not found.")
         if token_data["is_revoked"]:
-            raise HTTPException(
-                status_code=401,
-                detail="Authentication token has been revoked.",
-            )
-
-        # -------------------------------------------------
-        # Check user account status
-        # -------------------------------------------------
-
+            raise HTTPException(status_code=401, detail="Authentication token has been revoked.")
         if not token_data["is_active"]:
-            raise HTTPException(
-                status_code=401,
-                detail="User account is inactive.",
-            )
+            raise HTTPException(status_code=401, detail="User account is inactive.")
 
-        # -------------------------------------------------
-        # Check database token expiry
-        # -------------------------------------------------
+        try:
+            expires_at = _ensure_utc(token_data["expires_at"])
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=401, detail="Authentication token expiry is invalid.") from exc
 
-        expires_at = ensure_utc(token_data["expires_at"])
-
-        if expires_at is None:
-            raise HTTPException(
-                status_code=401,
-                detail="Authentication token expiry is invalid.",
-            )
-
-        if now_utc() >= expires_at:
-            raise HTTPException(
-                status_code=401,
-                detail="Authentication token has expired.",
-            )
+        if expires_at is None or _now_utc() >= expires_at:
+            raise HTTPException(status_code=401, detail="Authentication token has expired.")
 
         return user_id
-
     finally:
-        cursor.close()
-        connection.close()
+        if cursor is not None:
+            cursor.close()
+        if connection is not None:
+            connection.close()
 
 
 # =========================================================
 # TOKEN REVOCATION / LOGOUT
 # =========================================================
 
+
 def revoke_token(token: str) -> None:
-    """
-    Revoke a JWT token in the database.
-
-    Args:
-        token: JWT token to revoke.
-    """
-
-    connection = get_db()
-    cursor = connection.cursor()
-
+    """Revoke a JWT token in ai_reviewer.auth_token."""
+    connection = None
+    cursor = None
     try:
-        cursor.execute(
-            """
-            UPDATE auth_token
-            SET is_revoked = TRUE
-            WHERE jwt_token = %s
-            """,
-            (token,),
-        )
-
+        connection = get_db()
+        cursor = connection.cursor()
+        cursor.execute("UPDATE auth_token SET is_revoked = TRUE WHERE jwt_token = %s", (token,))
         connection.commit()
-
     except Exception:
-        connection.rollback()
+        if connection is not None:
+            connection.rollback()
         raise
-
     finally:
-        cursor.close()
-        connection.close()
+        if cursor is not None:
+            cursor.close()
+        if connection is not None:
+            connection.close()

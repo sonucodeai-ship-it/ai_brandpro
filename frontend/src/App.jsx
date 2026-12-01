@@ -22,6 +22,14 @@ import WebsiteHistory from "./your_website_frontend/WebsiteHistory";
 import WebsitePreview from "./your_website_frontend/WebsitePreview";
 import WebsiteEdit from "./your_website_frontend/WebsiteEdit";
 import AppBar from "./app_bar/app_bar";
+
+// Separate campaign feature bundle; files live outside src by design.
+import CampaignHub from "../campaign_frontend/email/pages/CampaignHub";
+import EmailDashboard from "../campaign_frontend/email/pages/EmailDashboard";
+import SenderDomains from "../campaign_frontend/email/pages/SenderDomains";
+import Contacts from "../campaign_frontend/email/pages/Contacts";
+import CampaignComposer from "../campaign_frontend/email/pages/CampaignComposer";
+import Campaigns from "../campaign_frontend/email/pages/Campaigns";
 import YourQRs from "./qr/YourQRs";
 import PublicQRLanding from "./qr/PublicQRLanding";
 import PrivacyPolicy from "./pages/Legal/PrivacyPolicy";
@@ -270,6 +278,13 @@ function AppRoutes() {
       {/* Business-owner pages */}
       <Route element={<AppBar />}>
         <Route path="/menu" element={<Menu />} />
+        {/* Campaign pages share the current AppBar and JWT session. */}
+        <Route path="/campaign" element={<CampaignHub />} />
+        <Route path="/campaign/email" element={<EmailDashboard />} />
+        <Route path="/campaign/email/senders" element={<SenderDomains />} />
+        <Route path="/campaign/email/contacts" element={<Contacts />} />
+        <Route path="/campaign/email/campaigns" element={<Campaigns />} />
+        <Route path="/campaign/email/campaigns/new" element={<CampaignComposer />} />
         <Route path="/business-info" element={<BusinessInfo />} />
         <Route path="/dashboard" element={<Dashboard navigateToCustomerDashboard={navigateToCustomerDashboard} />} />
         <Route path="/query-maker/:dashboardId" element={<QueryMaker />} />
